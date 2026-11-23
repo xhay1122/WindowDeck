@@ -62,6 +62,8 @@ public struct TitleCleanup: Codable, Sendable, Equatable {
     public var stripAppSuffix: Bool = true
     /// 同一应用窗口标题的公共前后缀弱化显示。
     public var foldCommonAffix: Bool = true
+    /// 按分隔符拆出主标题与次要信息（例如把 VS Code 等编辑器的项目名突出显示，文件名弱化）。
+    public var highlightPrimarySegment: Bool = true
 
     public init() {}
 
@@ -70,5 +72,6 @@ public struct TitleCleanup: Codable, Sendable, Equatable {
         let d = TitleCleanup()
         stripAppSuffix = c.value(.stripAppSuffix, default: d.stripAppSuffix)
         foldCommonAffix = c.value(.foldCommonAffix, default: d.foldCommonAffix)
+        highlightPrimarySegment = c.value(.highlightPrimarySegment, default: d.highlightPrimarySegment)
     }
 }

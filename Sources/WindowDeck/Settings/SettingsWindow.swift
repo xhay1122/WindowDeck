@@ -256,6 +256,10 @@ private struct AppearanceSettingsView: View {
                 Toggle("标题前显示应用名", isOn: $store.settings.titleStyle.showAppNamePrefix)
                 Toggle("去掉标题末尾的应用名", isOn: $store.settings.titleCleanup.stripAppSuffix)
                 Toggle("弱化同一应用窗口标题的相同部分", isOn: $store.settings.titleCleanup.foldCommonAffix)
+                Toggle("突出显示项目名与主标题", isOn: $store.settings.titleCleanup.highlightPrimarySegment)
+                Text("将多段标题拆分出主次层级；对 VS Code / Cursor 等编辑器自动把项目名置前高亮、文件名弱化显示。如在编辑器里自定义过窗口标题格式，可关闭此项。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 CardPreview(settings: store.settings)
                     .frame(height: 220)
             }
@@ -307,12 +311,12 @@ private struct CardPreview: NSViewRepresentable {
         container.appearance = settings.appearance.overlayTheme.appearance
         container.subviews.forEach { $0.removeFromSuperview() }
         let pid = ProcessInfo.processInfo.processIdentifier
-        let app = AppInfo(pid: pid, bundleID: nil, name: "Xcode")
+        let app = AppInfo(pid: pid, bundleID: "com.microsoft.VSCode", name: "Visual Studio Code")
         let samples = [
-            "WindowDeck — OverlayContentView.swift — Xcode",
-            String(localized: "WindowDeck — 一个很长很长的窗口标题，用来查看换行与截断的效果.swift — Xcode"),
+            "OverlayContentView.swift — WindowDeck — Visual Studio Code",
+            String(localized: "一个很长很长的窗口标题，用来查看换行与截断的效果.swift — MyProject — 已修改 — Visual Studio Code"),
         ]
-        let titles = TitleFormatter.format(titles: samples, appName: app.name, cleanup: settings.titleCleanup)
+        let titles = TitleFormatter.format(titles: samples, appName: app.name, bundleID: app.bundleID, cleanup: settings.titleCleanup)
         let width: CGFloat = 300
         for (index, title) in titles.enumerated() {
             let window = WindowInfo(id: CGWindowID(index + 1), pid: pid, title: samples[index], frame: CGRect(x: 0, y: 0, width: 1440, height: 900))

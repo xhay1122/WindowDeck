@@ -226,13 +226,21 @@ enum DevTools {
 
     private static func syntheticSnapshot(screen: NSScreen) -> (CatalogSnapshot, [CGWindowID: CGImage]) {
         let pid = ProcessInfo.processInfo.processIdentifier
-        let specs: [(String, [String])] = [
-            ("Xcode", ["WindowDeck — OverlayContentView.swift", "WindowDeck — CardView.swift", "WindowDeck — Package.swift", "Notes — README.md", "WindowDeck — DeckLayout.swift", "WindowDeck — TitleFormatter.swift", "WindowDeck — AppDelegate.swift"]),
-            ("Safari", ["GitHub - Pull request #42 - project/repo", "Issue 17: 窗口标题太长时如何截断 - project/repo"]),
-            ("Terminal", ["~/Projects/WindowDeck — zsh — 120×40"]),
-            ("飞书", ["产品周会纪要（2026-11-05）", "设计评审：WindowDeck 交互稿", ""]),
-            ("Finder", ["下载", "文稿"]),
-            ("预览", ["technical-design.pdf"]),
+        let specs: [(name: String, bundleID: String?, titles: [String])] = [
+            ("Code", "com.microsoft.VSCode", [
+                "OverlayContentView.swift — WindowDeck",
+                "欢迎 — sample-cli",
+                "project.md — ExampleService [SSH: devbox.example.com:2200]",
+                "handler.rs — feature-search",
+                "runs.rs — feature-theme",
+                "index.html (工作树) (index.html) — web-dashboard — 已修改",
+                "main.rs (工作树) (main.rs) — ExampleService — 已修改",
+            ]),
+            ("Safari", "com.apple.Safari", ["GitHub - Pull request #42 - project/repo", "Issue 17: 窗口标题太长时如何截断 - project/repo"]),
+            ("Terminal", "com.apple.Terminal", ["~/Projects/WindowDeck — zsh — 120×40"]),
+            ("飞书", nil, ["产品周会纪要（2026-11-05）", "设计评审：WindowDeck 交互稿", ""]),
+            ("Finder", "com.apple.finder", ["下载", "文稿"]),
+            ("预览", "com.apple.Preview", ["technical-design.pdf"]),
         ]
         var windows: [CGWindowID: WindowInfo] = [:]
         var apps: [AppInfo] = []
@@ -241,7 +249,7 @@ enum DevTools {
         let palette: [NSColor] = [.systemBlue, .systemOrange, .systemGreen, .systemPurple, .systemTeal, .systemPink]
         for (index, spec) in specs.enumerated() {
             var ids: [CGWindowID] = []
-            for (w, title) in spec.1.enumerated() {
+            for (w, title) in spec.titles.enumerated() {
                 let id = next
                 next += 1
                 let size = [CGSize(width: 1440, height: 900), CGSize(width: 1100, height: 800), CGSize(width: 900, height: 1000)][(index + w) % 3]
@@ -252,11 +260,11 @@ enum DevTools {
                 ids.append(id)
                 images[id] = fakeWindowImage(size: size, color: palette[index % palette.count], title: title)
             }
-            apps.append(AppInfo(pid: pid, bundleID: nil, name: spec.0, windowIDs: ids))
+            apps.append(AppInfo(pid: pid, bundleID: spec.bundleID, name: spec.name, windowIDs: ids))
         }
         // 同一个 pid 的多个"应用"只用于预览：AppInfo 的 id 需要唯一，这里用负数区分。
         apps = apps.enumerated().map { index, app in
-            AppInfo(pid: index == 0 ? app.pid : -Int32(index), bundleID: nil, name: app.name, isHidden: index == 4, windowIDs: app.windowIDs)
+            AppInfo(pid: index == 0 ? app.pid : -Int32(index), bundleID: app.bundleID, name: app.name, isHidden: index == 4, windowIDs: app.windowIDs)
         }
         for app in apps {
             for id in app.windowIDs {

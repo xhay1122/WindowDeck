@@ -142,12 +142,14 @@
 "标题前显示应用名" = "Show app name before title";
 "去掉标题末尾的应用名" = "Remove app name at end of title";
 "弱化同一应用窗口标题的相同部分" = "Dim the shared parts of titles within an app";
+"突出显示项目名与主标题" = "Highlight project name and primary title";
+"将多段标题拆分出主次层级；对 VS Code / Cursor 等编辑器自动把项目名置前高亮、文件名弱化显示。如在编辑器里自定义过窗口标题格式，可关闭此项。" = "Splits multi-part titles into primary and secondary levels. For VS Code, Cursor, and similar editors, highlights the project name first and dims the file name. Turn off if you use a custom editor title format.";
 "背景与动画" = "Background & Animation";
 "遮罩深度" = "Backdrop Strength";
 "减少动态效果" = "Reduce Motion";
 "开" = "On";
 "关" = "Off";
-"WindowDeck — 一个很长很长的窗口标题，用来查看换行与截断的效果.swift — Xcode" = "WindowDeck — AVeryVeryLongWindowTitleToPreviewWrappingAndTruncation.swift — Xcode";
+"一个很长很长的窗口标题，用来查看换行与截断的效果.swift — MyProject — 已修改 — Visual Studio Code" = "AVeryVeryLongWindowTitleToPreviewWrappingAndTruncation.swift — MyProject — Edited — Visual Studio Code";
 
 /* MARK: Settings — Deck / Current App / Window Buttons */
 "后层露出内容 %lld pt" = "Peek of Cards Behind: %lld pt";

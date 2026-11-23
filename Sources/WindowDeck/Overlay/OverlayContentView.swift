@@ -439,7 +439,7 @@ final class OverlayContentView: NSView {
     }
 
     private func formattedTitles(_ windows: [WindowInfo], app: AppInfo) -> [CGWindowID: FormattedTitle] {
-        let formatted = TitleFormatter.format(titles: windows.map(\.title), appName: app.name, cleanup: settings.titleCleanup)
+        let formatted = TitleFormatter.format(titles: windows.map(\.title), appName: app.name, bundleID: app.bundleID, cleanup: settings.titleCleanup)
         return Dictionary(uniqueKeysWithValues: zip(windows.map(\.id), formatted))
     }
 
