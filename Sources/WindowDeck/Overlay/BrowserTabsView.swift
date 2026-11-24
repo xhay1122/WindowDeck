@@ -14,6 +14,8 @@ final class BrowserTabsView: NSView {
     struct GroupInput {
         var id: String
         var symbol: String
+        /// 分组头部的网站图标（有值时优先替代 `symbol`）。
+        var icon: NSImage?
         var title: String
         /// 角标：无痕 / 已收起 / 其他桌面。
         var badges: [String]
@@ -25,6 +27,8 @@ final class BrowserTabsView: NSView {
     struct RowInput {
         var tab: BrowserTab
         var window: BrowserWindowTabs
+        /// 网站图标（未命中时退回默认地球符号）。
+        var icon: NSImage?
         var isActive: Bool
         /// 右侧说明：域名；按域名分组且有多个窗口时附带"窗口 N"。
         var detail: String
@@ -120,7 +124,7 @@ final class BrowserTabsView: NSView {
             let input = group.input
             seenHeaders.insert(input.id)
             let header = groupHeaders[input.id] ?? TabGroupHeaderView()
-            header.update(symbol: input.symbol, title: input.title, tabCount: input.rows.count, badges: input.badges)
+            header.update(symbol: input.symbol, icon: input.icon, title: input.title, tabCount: input.rows.count, badges: input.badges)
             if let target = input.headerTarget {
                 header.onClick = { [weak self] in self?.onActivate?(target.tab, target.window) }
             } else {
@@ -135,7 +139,7 @@ final class BrowserTabsView: NSView {
                 seenRows.insert(key)
                 orderedKeys.append(key)
                 let row = rows[key] ?? TabRowView(key: key)
-                row.update(tab: item.tab, detail: item.detail, isActive: item.isActive, style: content.style)
+                row.update(tab: item.tab, icon: item.icon, detail: item.detail, isActive: item.isActive, style: content.style)
                 let tab = item.tab
                 let window = item.window
                 row.onClick = { [weak self] in self?.onActivate?(tab, window) }
@@ -287,9 +291,11 @@ final class TabGroupHeaderView: NSView {
     var onClick: (() -> Void)?
     private let iconView = NSImageView()
     private let label = NSTextField(labelWithString: "")
+    private var hasCustomIcon = false
 
     init() {
         super.init(frame: .zero)
+        iconView.wantsLayer = true
         iconView.symbolConfiguration = .init(pointSize: 14, weight: .medium)
         iconView.contentTintColor = OverlayColors.text(alpha: 0.8)
         label.lineBreakMode = .byTruncatingTail
@@ -307,8 +313,23 @@ final class TabGroupHeaderView: NSView {
         needsLayout = true
     }
 
-    func update(symbol: String, title: String, tabCount: Int, badges: [String]) {
-        iconView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    func update(symbol: String, icon: NSImage?, title: String, tabCount: Int, badges: [String]) {
+        if let icon {
+            hasCustomIcon = true
+            icon.isTemplate = false
+            iconView.image = icon
+            iconView.imageScaling = .scaleProportionallyUpOrDown
+            iconView.contentTintColor = nil
+            iconView.layer?.cornerRadius = 4
+            iconView.layer?.masksToBounds = true
+        } else {
+            hasCustomIcon = false
+            iconView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            iconView.imageScaling = .scaleProportionallyDown
+            iconView.contentTintColor = OverlayColors.text(alpha: 0.8)
+            iconView.layer?.cornerRadius = 0
+            iconView.layer?.masksToBounds = false
+        }
         let s = NSMutableAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: OverlayColors.text()])
         s.append(NSAttributedString(string: "  ·  " + String(localized: "\(tabCount) 个标签页"), attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: OverlayColors.text(alpha: 0.65)]))
         for badge in badges {
@@ -320,10 +341,12 @@ final class TabGroupHeaderView: NSView {
 
     override func layout() {
         super.layout()
-        let icon: CGFloat = 20
-        iconView.frame = NSRect(x: 0, y: (bounds.height - icon) / 2, width: icon, height: icon)
+        let slot: CGFloat = 20
+        let side: CGFloat = hasCustomIcon ? 18 : slot
+        let offset = (slot - side) / 2
+        iconView.frame = NSRect(x: offset, y: (bounds.height - side) / 2, width: side, height: side)
         let h = label.intrinsicContentSize.height
-        label.frame = NSRect(x: icon + 8, y: (bounds.height - h) / 2, width: max(0, bounds.width - icon - 8), height: h)
+        label.frame = NSRect(x: slot + 8, y: (bounds.height - h) / 2, width: max(0, bounds.width - slot - 8), height: h)
     }
 
     override func mouseDown(with event: NSEvent) {}
@@ -333,7 +356,7 @@ final class TabGroupHeaderView: NSView {
     }
 }
 
-/// 一个标签页行：当前标签标记 + 标题 + 说明（域名 / 窗口），悬停时显示关闭按钮。
+/// 一个标签页行：当前标签标记 + 网站图标 + 标题 + 说明（域名 / 窗口），悬停时显示关闭按钮。
 final class TabRowView: NSView {
     let key: BrowserTabKey
     var onClick: (() -> Void)?
@@ -345,6 +368,7 @@ final class TabRowView: NSView {
     private let detailLabel = NSTextField(labelWithString: "")
     private let closeButton = IconButton(symbol: "xmark", tooltip: String(localized: "关闭标签页"))
     private var isActive = false
+    private var hasCustomIcon = false
 
     var isHovered = false { didSet { if isHovered != oldValue { refresh() } } }
     var isSelected = false { didSet { if isSelected != oldValue { refresh() } } }
@@ -356,6 +380,7 @@ final class TabRowView: NSView {
         layer?.cornerRadius = 8
         marker.wantsLayer = true
         marker.layer?.cornerRadius = 1.5
+        iconView.wantsLayer = true
         iconView.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
         iconView.symbolConfiguration = .init(pointSize: 12, weight: .regular)
         titleLabel.lineBreakMode = .byTruncatingTail
@@ -387,8 +412,22 @@ final class TabRowView: NSView {
         refresh()
     }
 
-    func update(tab: BrowserTab, detail: String, isActive: Bool, style: TitleStyle) {
+    func update(tab: BrowserTab, icon: NSImage?, detail: String, isActive: Bool, style: TitleStyle) {
         self.isActive = isActive
+        if let icon {
+            hasCustomIcon = true
+            icon.isTemplate = false
+            iconView.image = icon
+            iconView.imageScaling = .scaleProportionallyUpOrDown
+            iconView.layer?.cornerRadius = 3
+            iconView.layer?.masksToBounds = true
+        } else {
+            hasCustomIcon = false
+            iconView.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+            iconView.imageScaling = .scaleProportionallyDown
+            iconView.layer?.cornerRadius = 0
+            iconView.layer?.masksToBounds = false
+        }
         // 字号跟随标题样式；字重固定：普通标签常规，当前标签加粗，便于一眼区分。
         let font = NSFont.systemFont(ofSize: CGFloat(style.fontSize), weight: isActive ? .semibold : .regular)
         let title = tab.title.isEmpty ? tab.url : tab.title
@@ -409,7 +448,7 @@ final class TabRowView: NSView {
         layer?.backgroundColor = resolvedCGColor(isSelected ? OverlayColors.rowSelected : isHovered ? OverlayColors.rowHovered : .clear)
         marker.isHidden = !isActive
         marker.layer?.backgroundColor = resolvedCGColor(.controlAccentColor)
-        iconView.contentTintColor = isActive ? .controlAccentColor : OverlayColors.text(alpha: 0.45)
+        iconView.contentTintColor = hasCustomIcon ? nil : (isActive ? .controlAccentColor : OverlayColors.text(alpha: 0.45))
         closeButton.isHidden = !isHovered
     }
 

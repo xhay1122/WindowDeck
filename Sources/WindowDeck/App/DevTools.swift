@@ -109,6 +109,14 @@ enum DevTools {
                     let b = w.bounds.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" } ?? "nil"
                     print("  window \(i): id=\(w.id) tabs=\(w.tabs.count) active=\(w.activeTabIndex.map(String.init) ?? "nil") incognito=\(w.isIncognito) minimized=\(w.isMinimized) bounds=\(b) firstTabID=\(w.tabs.first.map { "\($0.id)" } ?? "nil") hosts=\(Set(w.tabs.map(\.displayHost)).count)")
                 }
+                if let bundleID = app.bundleIdentifier, let dir = ChromeFaviconReader.userDataDirectory(forBundleID: bundleID) {
+                    let discovery = ChromeFaviconReader.discoverFaviconDatabasesDetailed(in: dir)
+                    let urls = windows.flatMap { $0.tabs.map(\.url) }
+                    let tf = Date()
+                    let favicons = ChromeFaviconReader.loadFavicons(for: urls, from: discovery.databases)
+                    let fms = Date().timeIntervalSince(tf) * 1000
+                    print("  favicons(local db): matched \(favicons.count)/\(Set(urls).count) unique urls across \(discovery.databases.count) profile db(s) permissionDenied=\(discovery.permissionDenied) in \(String(format: "%.1f", fms))ms")
+                }
             case let .failure(error):
                 print("  fetch failed: \(error) after \(String(format: "%.1f", ms))ms")
             }
@@ -156,7 +164,7 @@ enum DevTools {
 
         var settings = AppSettings()
         var dark = true
-        func render(_ name: String, mode: OverlayMode, tabs: BrowserTabsState? = nil, tweak: (inout AppSettings) -> Void = { _ in }) {
+        func render(_ name: String, mode: OverlayMode, tabs: BrowserTabsState? = nil, favicons: [String: NSImage] = [:], tweak: (inout AppSettings) -> Void = { _ in }) {
             var s = settings
             tweak(&s)
             let context = OverlayContext(
@@ -168,7 +176,8 @@ enum DevTools {
                 includeAppsWithoutWindows: true,
                 browserTabsAvailable: tabs != nil,
                 showsBrowserTabs: tabs != nil,
-                browserTabs: tabs
+                browserTabs: tabs,
+                browserFavicons: favicons
             )
             let content = OverlayContentView(screen: screen, context: context, thumbnails: thumbnails)
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: screen.frame.size), styleMask: .borderless, backing: .buffered, defer: false)
@@ -191,8 +200,10 @@ enum DevTools {
             render("expose", mode: .expose) { $0.trafficLights.visibility = .always }
             render("deck-title-only", mode: .deck) { $0.showThumbnails = false; $0.titleStyle.fontSize = 18 }
             render("expose-title-only", mode: .expose) { $0.showThumbnails = false; $0.titleStyle.fontSize = 22 }
-            render("expose-tabs", mode: .expose, tabs: .loaded(syntheticTabs(pid: snapshot.apps.first?.pid ?? 0)))
-            render("expose-tabs-by-window", mode: .expose, tabs: .loaded(syntheticTabs(pid: snapshot.apps.first?.pid ?? 0))) { $0.expose.tabGrouping = .window }
+            let sampleTabs = syntheticTabs(pid: snapshot.apps.first?.pid ?? 0)
+            let sampleFavicons = syntheticFavicons(for: sampleTabs)
+            render("expose-tabs", mode: .expose, tabs: .loaded(sampleTabs), favicons: sampleFavicons)
+            render("expose-tabs-by-window", mode: .expose, tabs: .loaded(sampleTabs), favicons: sampleFavicons) { $0.expose.tabGrouping = .window }
             render("expose-tabs-permission", mode: .expose, tabs: .needsPermission)
             settings.titleStyle.background = .bar
             render("deck-bar", mode: .deck)
@@ -305,6 +316,36 @@ enum DevTools {
             return BrowserWindowTabs(id: .integer(index + 1), title: list.first?.title ?? "", bounds: nil, isMinimized: index == 2, activeTabIndex: index == 0 ? 2 : 0, tabs: list)
         }
         return BrowserTabsSnapshot(pid: pid, windows: windows)
+    }
+
+    private static func syntheticFavicons(for snapshot: BrowserTabsSnapshot) -> [String: NSImage] {
+        let colors: [String: (NSColor, String)] = [
+            "github.com": (.labelColor, "G"),
+            "developer.apple.com": (.systemBlue, "A"),
+            "mail.google.com": (.systemRed, "M"),
+            "stackoverflow.com": (.systemOrange, "S"),
+            "example.feishu.cn": (.systemTeal, "F"),
+            "figma.com": (.systemPurple, "F"),
+            "youtube.com": (.systemRed, "Y"),
+            "translate.google.com": (.systemIndigo, "T"),
+        ]
+        var result: [String: NSImage] = [:]
+        for window in snapshot.windows {
+            for tab in window.tabs {
+                guard let (color, letter) = colors[tab.displayHost] else { continue }
+                let image = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
+                    color.setFill()
+                    NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7).fill()
+                    let attr = NSAttributedString(string: letter, attributes: [.font: NSFont.systemFont(ofSize: 20, weight: .bold), .foregroundColor: NSColor.white])
+                    let sz = attr.size()
+                    attr.draw(at: NSPoint(x: (rect.width - sz.width) / 2, y: (rect.height - sz.height) / 2))
+                    return true
+                }
+                image.isTemplate = false
+                result[tab.url] = image
+            }
+        }
+        return result
     }
 
     private static func fakeWindowImage(size: CGSize, color: NSColor, title: String) -> CGImage? {

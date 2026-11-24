@@ -45,6 +45,8 @@ struct OverlayContext {
     var showsBrowserTabs = false
     /// 标签页数据；只在一块屏幕上显示，其他屏幕为 nil（空白）。
     var browserTabs: BrowserTabsState?
+    /// 标签页网站图标缓存（URL → 图标），与 `browserTabs` 配套展示。
+    var browserFavicons: [String: NSImage] = [:]
 }
 
 /// 没有窗口的应用：一个图标牌，点击激活应用。
@@ -555,10 +557,10 @@ final class OverlayContentView: NSView {
             if window.isMinimized || system?.isMinimized == true { badges.append(String(localized: "已收起")) }
             if system.map({ !$0.isOnCurrentSpace }) ?? false { badges.append(String(localized: "其他桌面")) }
             let rows = window.tabs.enumerated().map { t, tab in
-                BrowserTabsView.RowInput(tab: tab, window: window, isActive: t == window.activeTabIndex, detail: tab.displayHost)
+                BrowserTabsView.RowInput(tab: tab, window: window, icon: context.browserFavicons[tab.url], isActive: t == window.activeTabIndex, detail: tab.displayHost)
             }
             let target = (window.activeTab ?? window.tabs.first).map { (tab: $0, window: window) }
-            return BrowserTabsView.GroupInput(id: "window:\(window.id)", symbol: "macwindow", title: String(localized: "窗口 \(index + 1)"), badges: badges, headerTarget: target, rows: rows)
+            return BrowserTabsView.GroupInput(id: "window:\(window.id)", symbol: "macwindow", icon: nil, title: String(localized: "窗口 \(index + 1)"), badges: badges, headerTarget: target, rows: rows)
         }
     }
 
@@ -571,10 +573,17 @@ final class OverlayContentView: NSView {
                 let tab = window.tabs[position.tab]
                 var detail = tab.displayHost
                 if multipleWindows { detail += " · " + String(localized: "窗口 \(position.window + 1)") }
-                return BrowserTabsView.RowInput(tab: tab, window: window, isActive: position.tab == window.activeTabIndex, detail: detail)
+                return BrowserTabsView.RowInput(tab: tab, window: window, icon: context.browserFavicons[tab.url], isActive: position.tab == window.activeTabIndex, detail: detail)
             }
             let title = group.domain ?? String(localized: "其他网站")
-            return BrowserTabsView.GroupInput(id: "domain:\(title)", symbol: group.domain == nil ? "ellipsis.circle" : "globe", title: title, badges: [], headerTarget: nil, rows: rows)
+            // 域名分组头部优先取主域名匹配标签的图标，其次取组内第一个有图标的标签；"其他网站"保留默认符号。
+            let headerIcon: NSImage? = if let domain = group.domain {
+                rows.first(where: { $0.tab.displayHost.lowercased() == domain && $0.icon != nil })?.icon
+                    ?? rows.first(where: { $0.icon != nil })?.icon
+            } else {
+                nil
+            }
+            return BrowserTabsView.GroupInput(id: "domain:\(title)", symbol: group.domain == nil ? "ellipsis.circle" : "globe", icon: headerIcon, title: title, badges: [], headerTarget: nil, rows: rows)
         }
     }
 

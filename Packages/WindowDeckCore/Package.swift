@@ -8,7 +8,12 @@ let package = Package(
         .library(name: "WindowDeckCore", targets: ["WindowDeckCore"]),
     ],
     targets: [
-        .target(name: "WindowDeckCore"),
+        .target(
+            name: "WindowDeckCore",
+            linkerSettings: [
+                .linkedLibrary("sqlite3"),
+            ]
+        ),
         .testTarget(name: "WindowDeckCoreTests", dependencies: ["WindowDeckCore"]),
     ]
 )

@@ -821,7 +821,8 @@ WindowDeck/
 | `ChromeScripting`（Platform/AppleEvents） | 直接用 `NSAppleEventDescriptor` 拼装对象说明符并 `sendEvent(.waitForReply, .neverInteract, timeout 1.5s)`。不用 `NSAppleScript`（要求主线程）。四字符码取自 Chrome 的 `scripting.sdef`：`cwin` / `CrTb` / `ID  ` / `pnam` / `URL ` / `pbnd` / `mode` / `acTI` / `pmnd` / `pidx` |
 | `BrowserTabService` | 后台串行队列；先 `AEDeterminePermissionToAutomateTarget(ask: false)` 判断权限，再按属性批量读取（`get <prop> of every tab of every window`，每个属性一次往返）；每个 pid 缓存最近结果，打开视图先显示缓存再刷新；刷新失败保留旧结果 |
 | `BrowserTabMatcher`（Core） | 脚本窗口与系统窗口没有共同 id：先按位置尺寸（误差 ≤ 4pt，标题相同优先）匹配，再按唯一标题匹配。Chrome 的 AX 标题是"标签标题 - [属于“分组”群组 - ]Google Chrome"，脚本里只有标签标题，按"相等或以 `标题 + " - "` 开头"比较。匹配上的窗口切换后用现有的精确聚焦；匹配不上时用脚本 `set index to 1` + 激活应用 |
-| `BrowserTabsView`（Overlay） | 复用"仅标题"模式的瀑布流布局（组 = 浏览器窗口，行 = 标签页） |
+| `ChromeFaviconReader`（Core） / `BrowserFaviconService` | 两层获取策略：①优先读取 Chrome 本地 `Favicons` SQLite 数据库（按 `Local State` 的最近活跃顺序发现多 Profile；拷贝主库及 `-wal`/`-shm` 到临时目录避免锁冲突；先精确 URL 批量 `IN` 查询，未命中再用 Origin 前缀范围扫描命中 B-tree 索引；优先标准 32px 位图）。②在 macOS 应用数据保护（`com.apple.macl` / `EPERM`）阻止访问 Chrome 目录或单个站点未命中时，自动回退为「Caches 磁盘缓存 + 本机直连 HTTP（`/favicon.ico` + 同站 `<link rel="icon">`，跳过跨域名 SSO 跳转）」，无须完全磁盘访问权限也能即时展示图标 |
+| `BrowserTabsView`（Overlay） | 复用"仅标题"模式的瀑布流布局（组 = 浏览器窗口或域名，行 = 标签页；行与域名分组头部均展示网站图标，未命中时退回地球符号） |
 
 **切换流程**：收起覆盖层 → 按标签 id 重新定位下标（读取之后标签可能被拖动 / 关闭）→ `set active tab index` → 聚焦对应系统窗口。
 
@@ -831,4 +832,4 @@ WindowDeck/
 
 **性能参考（Chrome，1 窗口约 30 标签）**：完整读取约 150ms（9 次往返，每次约 17ms）；切换（重新定位 + 设置）约 32ms。
 
-**限制 / 后续**：后台标签页没有缩略图，也没有 favicon（可考虑读取 Chrome 本地的 Favicons 数据库）；读取耗时随属性数线性增长，可考虑在 Chrome 激活时预取；Edge / Brave 等 Chromium 浏览器字典基本一致但未验证；标签数很多时可加输入过滤。
+**限制 / 后续**：后台标签页没有缩略图；无痕窗口不写入 `Favicons` 库（可复用普通模式同域名缓存或退回默认图标）；读取耗时随属性数线性增长，可考虑在 Chrome 激活时预取；Edge / Brave 等 Chromium 浏览器字典基本一致但未验证；标签数很多时可加输入过滤。

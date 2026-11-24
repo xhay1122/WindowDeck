@@ -52,6 +52,7 @@ final class OverlayController: OverlayContentDelegate {
     private let thumbnails: ThumbnailService
     private let settingsStore: SettingsStore
     private let browserTabs = BrowserTabService()
+    private let browserFavicons = BrowserFaviconService()
 
     init(catalog: WindowCatalog, thumbnails: ThumbnailService, settingsStore: SettingsStore) {
         self.catalog = catalog
@@ -62,6 +63,13 @@ final class OverlayController: OverlayContentDelegate {
             // 收起动画期间（例如切换标签页后的刷新）不再重建内容。
             switch self.state {
             case .visible, .presenting: self.refreshContents()
+            default: break
+            }
+        }
+        browserFavicons.onChange = { [weak self] bundleID in
+            guard let self, self.isShowingBrowserTabs, self.exposeBrowserBundleID == bundleID else { return }
+            switch self.state {
+            case .visible, .presenting: self.refreshContents(animation: .none)
             default: break
             }
         }
@@ -157,6 +165,11 @@ final class OverlayController: OverlayContentDelegate {
         return pid
     }
 
+    private var exposeBrowserBundleID: String? {
+        guard let pid = exposeBrowserPID else { return nil }
+        return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+    }
+
     private var isShowingBrowserTabs: Bool {
         mode == .expose && showsBrowserTabs && exposeBrowserPID != nil
     }
@@ -200,6 +213,12 @@ final class OverlayController: OverlayContentDelegate {
         }
         let tabsAvailable = mode == .expose && exposeBrowserPID != nil
         let tabsState = browserTabsState(snapshot: snapshot)
+        var favicons: [String: NSImage] = [:]
+        if case let .loaded(tabs) = tabsState, let bundleID = exposeBrowserBundleID {
+            let urls = tabs.windows.flatMap { $0.tabs.map(\.url) }
+            browserFavicons.prefetch(urls: urls, bundleID: bundleID)
+            favicons = browserFavicons.cachedIcons(for: urls, bundleID: bundleID)
+        }
         return screens.map { screen in
             let isPrimary = screen == mouseScreen || screens.count == 1
             return (screen, OverlayContext(
@@ -211,7 +230,8 @@ final class OverlayController: OverlayContentDelegate {
                 includeAppsWithoutWindows: isPrimary,
                 browserTabsAvailable: tabsAvailable,
                 showsBrowserTabs: tabsAvailable && showsBrowserTabs,
-                browserTabs: isPrimary ? tabsState : nil
+                browserTabs: isPrimary ? tabsState : nil,
+                browserFavicons: isPrimary ? favicons : [:]
             ))
         }
     }
