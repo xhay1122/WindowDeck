@@ -161,6 +161,8 @@ enum DevTools {
         let (snapshot, images) = syntheticSnapshot(screen: screen)
         let thumbnails = ThumbnailService()
         for (id, image) in images { thumbnails.inject(image, for: id) }
+        let tabPreviews = BrowserTabPreviewService()
+        tabPreviews.isEnabled = true
 
         var settings = AppSettings()
         var dark = true
@@ -177,9 +179,10 @@ enum DevTools {
                 browserTabsAvailable: tabs != nil,
                 showsBrowserTabs: tabs != nil,
                 browserTabs: tabs,
-                browserFavicons: favicons
+                browserFavicons: favicons,
+                hasScreenRecordingPermission: true
             )
-            let content = OverlayContentView(screen: screen, context: context, thumbnails: thumbnails)
+            let content = OverlayContentView(screen: screen, context: context, thumbnails: thumbnails, tabPreviews: tabPreviews)
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: screen.frame.size), styleMask: .borderless, backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = content
@@ -202,11 +205,15 @@ enum DevTools {
             render("expose-title-only", mode: .expose) { $0.showThumbnails = false; $0.titleStyle.fontSize = 22 }
             let sampleTabs = syntheticTabs(pid: snapshot.apps.first?.pid ?? 0)
             let sampleFavicons = syntheticFavicons(for: sampleTabs)
+            injectSyntheticTabPreviews(into: tabPreviews, for: sampleTabs)
             render("expose-tabs", mode: .expose, tabs: .loaded(sampleTabs), favicons: sampleFavicons)
             render("expose-tabs-by-window", mode: .expose, tabs: .loaded(sampleTabs), favicons: sampleFavicons) { $0.expose.tabGrouping = .window }
+            tabPreviews.clear()
+            render("expose-tabs-placeholder", mode: .expose, tabs: .loaded(sampleTabs), favicons: sampleFavicons)
             render("expose-tabs-permission", mode: .expose, tabs: .needsPermission)
             settings.titleStyle.background = .bar
             render("deck-bar", mode: .deck)
+            render("expose-bar", mode: .expose)
         }
     }
 
@@ -346,6 +353,22 @@ enum DevTools {
             }
         }
         return result
+    }
+
+    private static func injectSyntheticTabPreviews(into service: BrowserTabPreviewService, for snapshot: BrowserTabsSnapshot) {
+        let palette: [NSColor] = [.systemBlue, .systemIndigo, .systemTeal, .systemOrange, .systemPurple]
+        for (wIndex, window) in snapshot.windows.enumerated() {
+            for (tIndex, tab) in window.tabs.enumerated() {
+                // 仅给部分标签注入预览图，同时覆盖“实时/已缓存”和“未访问占位”两种状态。
+                guard tIndex == window.activeTabIndex || tIndex % 2 == 0 else { continue }
+                let color = palette[(wIndex + tIndex) % palette.count]
+                if let image = fakeWindowImage(size: CGSize(width: 1440, height: 900), color: color, title: tab.title) {
+                    let key = BrowserTabPreviewKey(pid: snapshot.pid, windowID: window.id, tabID: tab.id)
+                    let age = TimeInterval((tIndex + 1) * 90)
+                    service.inject(image, for: key, url: tab.url, capturedAt: Date().addingTimeInterval(-age))
+                }
+            }
+        }
     }
 
     private static func fakeWindowImage(size: CGSize, color: NSColor, title: String) -> CGImage? {

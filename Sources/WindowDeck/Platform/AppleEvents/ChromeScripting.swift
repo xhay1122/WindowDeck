@@ -93,6 +93,62 @@ enum ChromeScripting {
         }
     }
 
+    /// 单个窗口的当前激活标签页快照（用于后台切标签时轻量记录预览图）。
+    struct ActiveTabSnapshot: Sendable {
+        var windowID: ScriptObjectID
+        var isIncognito: Bool
+        var tab: BrowserTab
+    }
+
+    /// 轻量读取匹配指定系统窗口的当前激活标签页：只拉取窗口级属性并仅查询目标窗口的 active tab，避免扫描全部标签页。
+    static func fetchActiveTab(matching window: WindowInfo, pid: pid_t) -> Result<ActiveTabSnapshot?, Failure> {
+        let target = NSAppleEventDescriptor(processIdentifier: pid)
+        let windows = Spec.every(Code.window)
+        do {
+            let windowIDs = try list(get(Spec.property(Code.id, of: windows), target: target))
+            let count = windowIDs.count
+            guard count > 0 else { return .success(nil) }
+            let names = try list(get(Spec.property(Code.name, of: windows), target: target))
+            let bounds = try list(get(Spec.property(Code.bounds, of: windows), target: target))
+            let modes = try list(get(Spec.property(Code.mode, of: windows), target: target))
+            let activeIndexes = try list(get(Spec.property(Code.activeTabIndex, of: windows), target: target))
+            guard [names.count, bounds.count, modes.count, activeIndexes.count].allSatisfy({ $0 == count }) else {
+                return .failure(.malformedReply)
+            }
+
+            let candidates = (0..<count).map { i in
+                BrowserWindowTabs(
+                    id: objectID(windowIDs[i]),
+                    title: names[i].stringValue ?? "",
+                    bounds: rect(bounds[i]),
+                    isIncognito: modes[i].stringValue == "incognito",
+                    activeTabIndex: nil,
+                    tabs: []
+                )
+            }
+            let matched = BrowserTabMatcher.match(candidates, to: [window])
+            guard let index = matched.firstIndex(where: { $0.windowID == window.id }) else {
+                return .success(nil)
+            }
+            let activeIndex = Int(activeIndexes[index].int32Value)
+            guard activeIndex >= 1 else { return .success(nil) }
+            let browserWindowID = candidates[index].id
+            let tabSpec = Spec.element(Code.tab, index: activeIndex, of: Spec.window(id: browserWindowID))
+            let tabID = objectID(try get(Spec.property(Code.id, of: tabSpec), target: target))
+            let tabTitle = (try? get(Spec.property(Code.name, of: tabSpec), target: target).stringValue) ?? candidates[index].title
+            let tabURL = try get(Spec.property(Code.url, of: tabSpec), target: target).stringValue ?? ""
+            return .success(ActiveTabSnapshot(
+                windowID: browserWindowID,
+                isIncognito: candidates[index].isIncognito,
+                tab: BrowserTab(id: tabID, title: tabTitle, url: tabURL)
+            ))
+        } catch let failure as Failure {
+            return .failure(failure)
+        } catch {
+            return .failure(.failed(OSStatus(errAEEventFailed)))
+        }
+    }
+
     // MARK: 操作
 
     /// 切换到指定标签页：先按标签 id 重新定位下标（读取之后标签可能被拖动 / 关闭），再设置 `active tab index`。

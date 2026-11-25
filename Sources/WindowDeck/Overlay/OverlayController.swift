@@ -50,13 +50,15 @@ final class OverlayController: OverlayContentDelegate {
 
     private let catalog: WindowCatalog
     private let thumbnails: ThumbnailService
+    private let tabPreviews: BrowserTabPreviewService
     private let settingsStore: SettingsStore
     private let browserTabs = BrowserTabService()
     private let browserFavicons = BrowserFaviconService()
 
-    init(catalog: WindowCatalog, thumbnails: ThumbnailService, settingsStore: SettingsStore) {
+    init(catalog: WindowCatalog, thumbnails: ThumbnailService, tabPreviews: BrowserTabPreviewService, settingsStore: SettingsStore) {
         self.catalog = catalog
         self.thumbnails = thumbnails
+        self.tabPreviews = tabPreviews
         self.settingsStore = settingsStore
         browserTabs.onChange = { [weak self] pid in
             guard let self, self.exposePID == pid, self.isShowingBrowserTabs else { return }
@@ -126,7 +128,7 @@ final class OverlayController: OverlayContentDelegate {
         var keyContent: OverlayContentView?
         for (screen, context) in contexts {
             let panel = OverlayPanel(screen: screen, theme: settings.appearance.overlayTheme)
-            let content = OverlayContentView(screen: screen, context: context, thumbnails: thumbnails)
+            let content = OverlayContentView(screen: screen, context: context, thumbnails: thumbnails, tabPreviews: tabPreviews)
             content.delegate = self
             panel.contentView = content
             panels.append((panel, content))
@@ -189,6 +191,7 @@ final class OverlayController: OverlayContentDelegate {
         }
         let windows = snapshot.app(pid: pid).map { snapshot.windows(of: $0) } ?? []
         tabs.windows = BrowserTabMatcher.match(tabs.windows, to: windows)
+        tabPreviews.syncSnapshot(tabs, systemWindows: snapshot.windows)
         return .loaded(tabs)
     }
 
@@ -266,6 +269,11 @@ final class OverlayController: OverlayContentDelegate {
 
     func thumbnailUpdated(_ id: CGWindowID, image: CGImage) {
         for (_, content) in panels { content.updateThumbnail(id, image: image) }
+    }
+
+    func tabPreviewUpdated(_ key: BrowserTabPreviewKey) {
+        guard isShowingBrowserTabs, exposePID == key.pid else { return }
+        for (_, content) in panels { content.refreshBrowserTabPreview() }
     }
 
     func screensDidChange() {
@@ -406,6 +414,15 @@ final class OverlayController: OverlayContentDelegate {
                 self.catalog.perform(.focus(precise: self.settings.preciseFocus), on: systemWindow)
             } else {
                 self.catalog.activateApp(pid)
+            }
+            if ok, let systemWindow {
+                self.tabPreviews.scheduleCaptureAfterTabActivation(
+                    pid: pid,
+                    window: systemWindow,
+                    browserWindowID: window.id,
+                    tab: tab,
+                    isIncognito: window.isIncognito
+                )
             }
             if !ok { NSSound.beep() }
             // 更新缓存，下次打开时当前标签页是对的。

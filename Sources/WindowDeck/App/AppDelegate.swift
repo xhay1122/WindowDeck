@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let settingsStore = SettingsStore()
     let capabilities = CapabilityRegistry.probe()
     let thumbnails = ThumbnailService()
+    let tabPreviews = BrowserTabPreviewService()
     let gesture = GestureService()
     private(set) var hotkeys: HotkeyService!
     private(set) var catalog: WindowCatalog!
@@ -25,7 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = AppLanguage.atLaunch
         hotkeys = HotkeyService()
         catalog = WindowCatalog(settingsStore: settingsStore, capabilities: capabilities)
-        overlay = OverlayController(catalog: catalog, thumbnails: thumbnails, settingsStore: settingsStore)
+        tabPreviews.attach(thumbnails: thumbnails, catalog: catalog)
+        overlay = OverlayController(catalog: catalog, thumbnails: thumbnails, tabPreviews: tabPreviews, settingsStore: settingsStore)
         menuBar = MenuBarController(app: self)
 
         settingsStore.observe { [weak self] new, old in
@@ -82,7 +84,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         thumbnails.quality = settings.thumbnailQuality
         thumbnails.isEnabled = settings.showThumbnails
         thumbnails.onUpdate = { [weak self] id, image in
+            self?.tabPreviews.recordLiveWindowImage(image, for: id)
             self?.overlay.thumbnailUpdated(id, image: image)
+        }
+
+        tabPreviews.isEnabled = settings.showThumbnails && settings.expose.showBrowserTabs
+        tabPreviews.includeIncognito = settings.expose.includeIncognitoTabs
+        tabPreviews.onPreviewUpdated = { [weak self] key in
+            self?.overlay.tabPreviewUpdated(key)
         }
 
         catalog.onChange = { [weak self] in
@@ -91,6 +100,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         catalog.onWindowLostFocus = { [weak self] window in
             guard let self, self.settingsStore.settings.showThumbnails else { return }
             self.thumbnails.prewarm(window)
+            let bundleID = NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier
+            self.tabPreviews.noteBrowserWindowLostFocus(window, bundleID: bundleID)
+        }
+        catalog.onWindowTitleChanged = { [weak self] window, bundleID in
+            self?.tabPreviews.noteBrowserWindowTitleChanged(window, bundleID: bundleID)
+        }
+        catalog.onAppUntracked = { [weak self] pid in
+            self?.tabPreviews.forget(pid: pid)
         }
         catalog.start()
 
@@ -125,6 +142,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             thumbnails.isEnabled = new.showThumbnails
             if new.showThumbnails { prewarmAllThumbnails() }
         }
+        tabPreviews.isEnabled = new.showThumbnails && new.expose.showBrowserTabs
+        tabPreviews.includeIncognito = new.expose.includeIncognitoTabs
         if new.excludedBundleIDs != old.excludedBundleIDs || new.includeAccessoryApps != old.includeAccessoryApps {
             catalog.syncTrackedApps()
         }

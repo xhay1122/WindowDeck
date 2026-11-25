@@ -29,23 +29,17 @@ enum OverlayColors {
     /// 浅色下用中灰而不是白色：窗口缩略图大多是白底，背景再被提亮会和卡片糊在一起。
     static var dim: NSColor { dynamic(dark: .black, light: NSColor(white: 0.35, alpha: 1)) }
 
-    /// 牌堆卡片底色。
+    /// 窗口卡片底色（Deck 与 Exposé 共用）。
     static var cardBackground: NSColor { dynamic(dark: NSColor(white: 0.17, alpha: 1), light: NSColor(white: 0.97, alpha: 1)) }
 
-    /// 牌堆卡片"整条"标题背景。
+    /// 窗口卡片"整条"标题背景。
     static var cardBar: NSColor { dynamic(dark: NSColor(white: 0.26, alpha: 1), light: NSColor(white: 0.88, alpha: 1)) }
 
     /// 缩略图缺失时的底色。
     static var thumbnailPlaceholder: NSColor { dynamic(dark: NSColor(white: 0.22, alpha: 1), light: NSColor(white: 0.86, alpha: 1)) }
 
-    /// 牌堆卡片上的标题胶囊。
-    static var deckPill: NSColor { dynamic(dark: NSColor.white.withAlphaComponent(0.08), light: NSColor.black.withAlphaComponent(0.06)) }
-
-    /// 浮在背景上的标题胶囊（当前应用视图）。
-    static var floatingPill: NSColor { dynamic(dark: NSColor.black.withAlphaComponent(0.55), light: NSColor.white.withAlphaComponent(0.75)) }
-
-    /// 浮在背景上的"整条"标题背景（当前应用视图）。
-    static var floatingBar: NSColor { dynamic(dark: NSColor.black.withAlphaComponent(0.5), light: NSColor.white.withAlphaComponent(0.7)) }
+    /// 窗口卡片上的标题胶囊。
+    static var cardPill: NSColor { dynamic(dark: NSColor.white.withAlphaComponent(0.08), light: NSColor.black.withAlphaComponent(0.06)) }
 
     /// 卡片边框：选中用强调色，悬停 / 常态用这里的颜色。
     static var hoverBorder: NSColor { dynamic(dark: NSColor.white.withAlphaComponent(0.55), light: NSColor.black.withAlphaComponent(0.35)) }

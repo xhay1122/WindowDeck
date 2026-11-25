@@ -51,10 +51,13 @@ final class BrowserTabsView: NSView {
         var groups: [Group] = []
         var message: Message?
         var style: TitleStyle
+        /// 为 true 时（展示右侧固定预览区），初次打开自动高亮默认活跃标签页，使左右两边一一对应。
+        var autoSelectDefault = false
     }
 
     var onActivate: ((BrowserTab, BrowserWindowTabs) -> Void)?
     var onClose: ((BrowserTab, BrowserWindowTabs) -> Void)?
+    var onSelectionChange: ((RowInput?) -> Void)?
     var onMessageAction: (() -> Void)?
     var onBackgroundClick: (() -> Void)?
 
@@ -158,11 +161,13 @@ final class BrowserTabsView: NSView {
             rows[key] = nil
         }
         if let key = selectedKey, rows[key] == nil { selectedKey = nil }
+        if selectedKey == nil, content.autoSelectDefault { selectedKey = defaultKey }
         if let key = hoveredKey, rows[key] == nil { hoveredKey = nil }
         for (key, row) in rows {
             row.isSelected = key == selectedKey
             row.isHovered = key == hoveredKey
         }
+        onSelectionChange?(effectiveSelectedRow)
 
         messageLabel?.removeFromSuperview()
         messageButton?.removeFromSuperview()
@@ -227,9 +232,16 @@ final class BrowserTabsView: NSView {
         guard key != selectedKey else { return }
         if let old = selectedKey { rows[old]?.isSelected = false }
         selectedKey = key
-        guard let key, let row = rows[key] else { return }
-        row.isSelected = true
-        if scroll { row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -24)) }
+        if let key, let row = rows[key] {
+            row.isSelected = true
+            if scroll { row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -24)) }
+        }
+        onSelectionChange?(effectiveSelectedRow)
+    }
+
+    /// 当前应该展示在预览区中的标签页（已选中项优先，未选中时展示默认活跃标签页）。
+    var effectiveSelectedRow: RowInput? {
+        lookup(selectedKey ?? defaultKey)
     }
 
     /// 没有选中项时的默认项：第一个"当前标签页"（按窗口分组时即最前窗口的当前标签页）。

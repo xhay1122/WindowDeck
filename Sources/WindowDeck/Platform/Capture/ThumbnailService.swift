@@ -46,6 +46,20 @@ final class ThumbnailService {
         cache.object(forKey: NSNumber(value: id))?.image
     }
 
+    func cachedEntry(_ id: CGWindowID) -> (image: CGImage, capturedAt: Date)? {
+        guard let item = cache.object(forKey: NSNumber(value: id)) else { return nil }
+        return (item.image, item.capturedAt)
+    }
+
+    /// 轻量截取单窗口的小尺寸预览图（不写入主窗口缓存，供浏览器标签页预览压缩缓存使用）。
+    func capturePreview(for window: WindowInfo, maxPixel: Double) async -> CGImage? {
+        guard isEnabled, PermissionService.isScreenRecordingGranted, !window.isMinimized else { return nil }
+        await ensureContent(for: [window.id])
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        let job = CaptureJob(id: window.id, frame: window.frame, scWindow: scWindows[window.id], scale: scale, maxPixel: maxPixel)
+        return await Self.capture(job)
+    }
+
     /// 直接写入缓存（离屏预览用）。
     func inject(_ image: CGImage, for id: CGWindowID) {
         cache.setObject(Thumbnail(image: image, capturedAt: Date()), forKey: NSNumber(value: id), cost: image.bytesPerRow * image.height)

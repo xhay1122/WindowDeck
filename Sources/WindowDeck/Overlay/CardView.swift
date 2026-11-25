@@ -2,10 +2,8 @@ import AppKit
 import WindowDeckCore
 
 enum CardStyle: Sendable {
-    /// Deck 视图：标题区在上，缩略图在下（后层卡片露出标题 + 部分内容）。
-    case deck
-    /// Exposé 视图：缩略图在上，标题在下。
-    case expose
+    /// 窗口卡片（Deck 牌堆与 Exposé 当前应用视图共用）：标题区在上，缩略图在下。
+    case card
     /// 仅标题模式的一行。
     case row
 }
@@ -18,9 +16,8 @@ enum CardAction: Sendable {
     case hint(String)
 }
 
-/// 缩略图：Deck 卡片按顶部对齐裁剪，露出窗口顶部（通常是窗口自己的标题栏和开头内容）。
+/// 缩略图：按顶部对齐裁剪填满预览区域，露出窗口顶部（通常是窗口自己的标题栏和开头内容）。
 final class ThumbnailView: NSView {
-    var topAligned = true { didSet { needsLayout = true } }
     private var image: CGImage?
     private var croppedForAspect: CGFloat = 0
     private let iconLayer = CALayer()
@@ -83,8 +80,7 @@ final class ThumbnailView: NSView {
         let aspect = bounds.width / bounds.height
         guard abs(aspect - croppedForAspect) > 0.01 else { return }
         croppedForAspect = aspect
-        layer?.contents = topAligned ? Self.crop(image, toAspect: aspect) : image
-        layer?.contentsGravity = topAligned ? .resizeAspectFill : .resizeAspect
+        layer?.contents = Self.crop(image, toAspect: aspect)
     }
 
     static func crop(_ image: CGImage, toAspect aspect: CGFloat) -> CGImage {
@@ -230,7 +226,6 @@ final class CardView: NSView {
             self.style = style
             if style == .row { thumbnail.removeFromSuperview() } else if thumbnail.superview == nil { addSubview(thumbnail, positioned: .below, relativeTo: band) }
         }
-        thumbnail.topAligned = style == .deck
 
         let caps = window.capabilities
         lights.close.isEnabled = caps.contains(.close)
@@ -297,7 +292,7 @@ final class CardView: NSView {
         let reservesLights = lightsW > 0 && !lightsOverlayTitle
 
         switch style {
-        case .deck, .expose:
+        case .card:
             // 标题栏统一在顶部（与真实窗口一致）：红绿灯在左，标题紧随其后，缩略图在下。
             band.frame = NSRect(x: 0, y: 0, width: b.width, height: bandH)
             thumbnail.frame = NSRect(x: 0, y: bandH, width: b.width, height: max(0, b.height - bandH))
@@ -351,7 +346,7 @@ final class CardView: NSView {
                 badge.frame = NSRect(x: x, y: (bounds.height - h) / 2, width: w, height: h)
                 x -= 6
             }
-        case .deck, .expose:
+        case .card:
             let top = thumbnail.frame.minY + 8
             x = bounds.width - 8
             for badge in badges.reversed() {
@@ -365,30 +360,20 @@ final class CardView: NSView {
 
     private func styleLayers() {
         let bg = settings.titleStyle.background
+        layer?.cornerRadius = style == .row ? 8 : 10
+        layer?.masksToBounds = true
         switch style {
-        case .deck:
+        case .card:
             layer?.backgroundColor = resolvedCGColor(OverlayColors.cardBackground)
-            layer?.masksToBounds = true
             band.layer?.backgroundColor = resolvedCGColor(bg == .bar ? OverlayColors.cardBar : OverlayColors.cardBackground)
             band.layer?.cornerRadius = 0
             thumbnail.layer?.cornerRadius = 0
-        case .expose:
-            layer?.backgroundColor = NSColor.clear.cgColor
-            layer?.masksToBounds = false
-            thumbnail.layer?.cornerRadius = 10
-            band.layer?.backgroundColor = NSColor.clear.cgColor
         case .row:
-            layer?.masksToBounds = true
             band.layer?.backgroundColor = NSColor.clear.cgColor
         }
         // 标题背景：pill = 标题文字下的胶囊；bar = 整条；none = 只有阴影。
         titleLabel.layer?.cornerRadius = bg == .pill ? min(10, titleLabel.frame.height / 2) : 0
-        let pillColor = style == .deck ? OverlayColors.deckPill : OverlayColors.floatingPill
-        titleLabel.layer?.backgroundColor = (bg == .pill && style != .row) ? resolvedCGColor(pillColor) : NSColor.clear.cgColor
-        if bg == .bar, style == .expose {
-            band.layer?.backgroundColor = resolvedCGColor(OverlayColors.floatingBar)
-            band.layer?.cornerRadius = 8
-        }
+        titleLabel.layer?.backgroundColor = (bg == .pill && style != .row) ? resolvedCGColor(OverlayColors.cardPill) : NSColor.clear.cgColor
     }
 
     private func updateState() {
@@ -401,18 +386,15 @@ final class CardView: NSView {
             lights.close.isArmed = false
         }
 
-        let target: CALayer? = style == .expose ? thumbnail.layer : layer
-        let other: CALayer? = style == .expose ? layer : nil
-        other?.borderWidth = 0
         if isSelected {
-            target?.borderWidth = 3
-            target?.borderColor = resolvedCGColor(.controlAccentColor)
+            layer?.borderWidth = 3
+            layer?.borderColor = resolvedCGColor(.controlAccentColor)
         } else if isHovered {
-            target?.borderWidth = 2
-            target?.borderColor = resolvedCGColor(OverlayColors.hoverBorder)
+            layer?.borderWidth = 2
+            layer?.borderColor = resolvedCGColor(OverlayColors.hoverBorder)
         } else {
-            target?.borderWidth = style == .deck ? 0.5 : 0
-            target?.borderColor = resolvedCGColor(OverlayColors.idleBorder)
+            layer?.borderWidth = style == .card ? 0.5 : 0
+            layer?.borderColor = resolvedCGColor(OverlayColors.idleBorder)
         }
         if style == .row {
             layer?.backgroundColor = resolvedCGColor(isSelected ? OverlayColors.rowSelected : isHovered ? OverlayColors.rowHovered : .clear)

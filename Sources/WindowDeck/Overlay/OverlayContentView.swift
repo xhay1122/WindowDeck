@@ -47,6 +47,8 @@ struct OverlayContext {
     var browserTabs: BrowserTabsState?
     /// 标签页网站图标缓存（URL → 图标），与 `browserTabs` 配套展示。
     var browserFavicons: [String: NSImage] = [:]
+    /// 是否有屏幕录制权限（nil 表示读取系统实时权限，离屏渲染预览可显式覆盖）。
+    var hasScreenRecordingPermission: Bool? = nil
 }
 
 /// 没有窗口的应用：一个图标牌，点击激活应用。
@@ -182,18 +184,23 @@ final class OverlayContentView: NSView {
         var decks: [pid_t: DeckFrame] = [:]
         var deckWindows: [pid_t: [CGWindowID]] = [:]
         var tabs: BrowserTabsView.Content?
+        var tabPreviewFrame: CGRect?
+        var browserWindowNumbers: [ScriptObjectID: Int] = [:]
+        var browserSystemWindows: [WindowInfo] = []
     }
 
     weak var delegate: OverlayContentDelegate?
     let screen: NSScreen
     private(set) var context: OverlayContext
     private let thumbnails: ThumbnailService
+    private let tabPreviews: BrowserTabPreviewService
 
     private let effectView = NSVisualEffectView()
     private let dimView = NSView()
     private let scrollView = NSScrollView()
     private let canvas = OverlayCanvasView()
     private let tabsView = BrowserTabsView()
+    private let tabPreviewPane = BrowserTabPreviewPane()
 
     private var model = Model()
     private var cards: [CGWindowID: CardView] = [:]
@@ -215,10 +222,11 @@ final class OverlayContentView: NSView {
     private var fullTitlePopup: OverlayLabel?
     private var toastView: OverlayLabel?
 
-    init(screen: NSScreen, context: OverlayContext, thumbnails: ThumbnailService) {
+    init(screen: NSScreen, context: OverlayContext, thumbnails: ThumbnailService, tabPreviews: BrowserTabPreviewService) {
         self.screen = screen
         self.context = context
         self.thumbnails = thumbnails
+        self.tabPreviews = tabPreviews
         super.init(frame: NSRect(origin: .zero, size: screen.frame.size))
         wantsLayer = true
 
@@ -250,8 +258,19 @@ final class OverlayContentView: NSView {
             guard let self else { return }
             self.delegate?.overlayCloseTab(tab, in: window, from: self)
         }
+        tabsView.onSelectionChange = { [weak self] row in
+            self?.updateTabPreview(for: row)
+        }
         tabsView.onMessageAction = { [weak self] in self?.delegate?.overlayBrowserTabsMessageAction() }
         tabsView.onBackgroundClick = { [weak self] in self?.delegate?.overlayDismiss() }
+
+        tabPreviewPane.onActivate = { [weak self] tab, window in
+            guard let self else { return }
+            self.delegate?.overlayActivateTab(tab, in: window, from: self)
+        }
+        tabPreviewPane.onScrollWheel = { [weak self] event in
+            self?.scrollView.scrollWheel(with: event)
+        }
     }
 
     @available(*, unavailable)
@@ -328,6 +347,9 @@ final class OverlayContentView: NSView {
             for view in canvas.subviews where !(view is CardView) {
                 view.animator().alphaValue = 0
             }
+            if tabPreviewPane.superview != nil {
+                tabPreviewPane.animator().alphaValue = 0
+            }
         }, completionHandler: {
             MainActor.assumeIsolated { completion() }
         })
@@ -340,10 +362,18 @@ final class OverlayContentView: NSView {
 
     func updateThumbnail(_ id: CGWindowID, image: CGImage) {
         cards[id]?.setThumbnail(image, animated: true)
+        if model.tabPreviewFrame != nil, tabsView.effectiveSelectedRow?.window.windowID == id {
+            updateTabPreview(for: tabsView.effectiveSelectedRow)
+        }
+    }
+
+    func refreshBrowserTabPreview() {
+        guard model.tabPreviewFrame != nil else { return }
+        updateTabPreview(for: tabsView.effectiveSelectedRow)
     }
 
     var visibleWindows: [WindowInfo] {
-        model.cards.filter { !$0.isOverflow }.map(\.window)
+        model.cards.filter { !$0.isOverflow }.map(\.window) + model.browserSystemWindows
     }
 
     private func apply(context newContext: OverlayContext, animation: Animation) {
@@ -475,9 +505,9 @@ final class OverlayContentView: NSView {
                 let spec: CardSpec
                 if index < deck.cards.count {
                     let f = deck.cards[index]
-                    spec = CardSpec(window: window, app: app, title: titles[window.id] ?? FormattedTitle(core: window.title), style: .deck, frame: f.frame, navRect: f.visibleFrame, depth: index, isOverflow: false)
+                    spec = CardSpec(window: window, app: app, title: titles[window.id] ?? FormattedTitle(core: window.title), style: .card, frame: f.frame, navRect: f.visibleFrame, depth: index, isOverflow: false)
                 } else {
-                    spec = CardSpec(window: window, app: app, title: titles[window.id] ?? FormattedTitle(core: window.title), style: .deck, frame: top.frame, navRect: .zero, depth: index, isOverflow: true)
+                    spec = CardSpec(window: window, app: app, title: titles[window.id] ?? FormattedTitle(core: window.title), style: .card, frame: top.frame, navRect: .zero, depth: index, isOverflow: true)
                 }
                 model.cards.append(spec)
             }
@@ -538,10 +568,38 @@ final class OverlayContentView: NSView {
             if windows.isEmpty {
                 message(String(localized: "没有可显示的标签页"))
             } else {
+                let split = BrowserTabPreviewSplitLayout.compute(bounds: listBounds, showPreview: settings.showThumbnails)
                 let groups = settings.expose.tabGrouping == .domain ? domainTabGroups(windows) : windowTabGroups(windows)
-                let layout = BrowserTabsView.layout(groups: groups, bounds: listBounds, style: settings.titleStyle)
-                content.groups = layout.groups
+                let layout = BrowserTabsView.layout(groups: groups, bounds: split.listBounds, style: settings.titleStyle)
+                if let previewFrame = split.previewFrame,
+                   let minX = layout.groups.map(\.frame.minX).min(),
+                   let maxX = layout.groups.map(\.frame.maxX).max() {
+                    let aligned = BrowserTabPreviewSplitLayout.centeredPair(
+                        listContentMinX: minX,
+                        listContentMaxX: maxX,
+                        previewFrame: previewFrame,
+                        within: listBounds
+                    )
+                    content.groups = layout.groups.map { group in
+                        var g = group
+                        g.frame.origin.x += aligned.listDeltaX
+                        g.headerFrame.origin.x += aligned.listDeltaX
+                        g.rowFrames = g.rowFrames.map { $0.offsetBy(dx: aligned.listDeltaX, dy: 0) }
+                        return g
+                    }
+                    model.tabPreviewFrame = aligned.previewFrame
+                } else {
+                    content.groups = layout.groups
+                    model.tabPreviewFrame = split.previewFrame
+                }
+                content.autoSelectDefault = model.tabPreviewFrame != nil
                 model.contentHeight = layout.contentHeight + 48
+                if windows.count > 1 {
+                    for (index, window) in windows.enumerated() {
+                        model.browserWindowNumbers[window.id] = index + 1
+                    }
+                }
+                model.browserSystemWindows = windows.compactMap { $0.windowID.flatMap { context.snapshot.windows[$0] } }
             }
         }
         model.tabs = content
@@ -624,7 +682,7 @@ final class OverlayContentView: NSView {
             ))
             for window in stripWindows {
                 guard let frame = result.frames[window.id] else { continue }
-                model.cards.append(CardSpec(window: window, app: app, title: titles[window.id] ?? FormattedTitle(core: window.title), style: .expose, frame: frame, navRect: frame, depth: 0, isOverflow: false))
+                model.cards.append(CardSpec(window: window, app: app, title: titles[window.id] ?? FormattedTitle(core: window.title), style: .card, frame: frame, navRect: frame, depth: 0, isOverflow: false))
             }
         }
         let result = ExposeLayout.compute(ExposeLayoutInput(
@@ -635,7 +693,7 @@ final class OverlayContentView: NSView {
         ))
         for window in mainWindows {
             guard let frame = result.frames[window.id] else { continue }
-            model.cards.append(CardSpec(window: window, app: app, title: titles[window.id] ?? FormattedTitle(core: window.title), style: .expose, frame: frame, navRect: frame, depth: 0, isOverflow: false))
+            model.cards.append(CardSpec(window: window, app: app, title: titles[window.id] ?? FormattedTitle(core: window.title), style: .card, frame: frame, navRect: frame, depth: 0, isOverflow: false))
         }
         return model
     }
@@ -827,6 +885,7 @@ final class OverlayContentView: NSView {
     private func applyTabs(animation: Animation) {
         guard let content = model.tabs else {
             tabsView.removeFromSuperview()
+            tabPreviewPane.removeFromSuperview()
             return
         }
         let isNew = tabsView.superview == nil
@@ -841,6 +900,54 @@ final class OverlayContentView: NSView {
                 tabsView.alphaValue = 1
             }
         }
+        if let previewFrame = model.tabPreviewFrame {
+            let previewIsNew = tabPreviewPane.superview == nil
+            tabPreviewPane.frame = previewFrame
+            if previewIsNew {
+                addSubview(tabPreviewPane)
+                if animation != .none {
+                    tabPreviewPane.alphaValue = 0
+                    animate(.transition) { self.tabPreviewPane.animator().alphaValue = 1 }
+                } else {
+                    tabPreviewPane.alphaValue = 1
+                }
+            }
+            updateTabPreview(for: tabsView.effectiveSelectedRow)
+        } else {
+            tabPreviewPane.removeFromSuperview()
+        }
+    }
+
+    private func updateTabPreview(for row: BrowserTabsView.RowInput?) {
+        guard model.tabPreviewFrame != nil, let row, let pid = context.exposePID else {
+            tabPreviewPane.update(nil)
+            return
+        }
+        let system = row.window.windowID.flatMap { context.snapshot.windows[$0] }
+        let isMinimized = row.window.isMinimized || system?.isMinimized == true
+        var badges: [String] = []
+        if row.window.isIncognito { badges.append(String(localized: "无痕")) }
+        if isMinimized { badges.append(String(localized: "已收起")) }
+        if system.map({ !$0.isOnCurrentSpace }) ?? false { badges.append(String(localized: "其他桌面")) }
+
+        let preview = tabPreviews.preview(
+            for: row.tab,
+            in: row.window,
+            pid: pid,
+            systemWindow: system,
+            thumbnails: thumbnails
+        )
+        tabPreviewPane.update(BrowserTabPreviewPane.DisplayItem(
+            tab: row.tab,
+            window: row.window,
+            windowNumber: model.browserWindowNumbers[row.window.id],
+            icon: row.icon,
+            isActive: row.isActive,
+            badges: badges,
+            preview: preview,
+            hasScreenRecordingPermission: context.hasScreenRecordingPermission ?? PermissionService.isScreenRecordingGranted,
+            isMinimized: isMinimized
+        ))
     }
 
     private func applyLabels() {

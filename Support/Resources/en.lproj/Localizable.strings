@@ -245,3 +245,14 @@
 "其他网站" = "Other Sites";
 "包含无痕窗口" = "Include incognito windows";
 "开启后，当前应用是 Chrome 时三指下滑显示全部标签页。通过 Apple Events 读取，首次使用时需要在系统弹窗中允许 WindowDeck 控制 Chrome（系统设置 → 隐私与安全性 → 自动化）。在当前应用视图中按 T 在窗口与标签页之间切换，G 切换分组方式，⌘W 关闭选中的标签页。" = "When on, swiping down with three fingers while Chrome is the current app shows all of its tabs. Tabs are read via Apple Events; the first time, allow WindowDeck to control Chrome in the system prompt (System Settings → Privacy & Security → Automation). In the current-app view, press T to switch between windows and tabs, G to change grouping, and ⌘W to close the selected tab.";
+"当前标签" = "Active Tab";
+"实时画面" = "Live";
+"刚刚缓存" = "Cached just now";
+"%lld 分钟前缓存" = "Cached %lld min ago";
+"%lld 小时前缓存" = "Cached %lld hr ago";
+"%lld 天前缓存" = "Cached %lld d ago";
+"授予「屏幕录制」权限后可预览页面画面" = "Grant Screen Recording permission to preview tab contents";
+"窗口已最小化，暂无法截取实时画面" = "Window is minimized; live capture unavailable";
+"正在获取当前页面画面…" = "Capturing current tab…";
+"未访问过的后台标签\n切换查看后将自动缓存预览" = "Unvisited background tab\nPreview will be cached after viewing";
+"点击预览或按 ↵ 切换  ·  ⌘W 关闭标签" = "Click preview or press ↵ to switch  ·  ⌘W to close";

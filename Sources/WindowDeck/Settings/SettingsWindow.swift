@@ -320,7 +320,7 @@ private struct CardPreview: NSViewRepresentable {
         let width: CGFloat = 300
         for (index, title) in titles.enumerated() {
             let window = WindowInfo(id: CGWindowID(index + 1), pid: pid, title: samples[index], frame: CGRect(x: 0, y: 0, width: 1440, height: 900))
-            let card = CardView(window: window, app: app, title: title, style: .deck, settings: settings)
+            let card = CardView(window: window, app: app, title: title, style: .card, settings: settings)
             card.frame = NSRect(x: 16 + CGFloat(index) * (width + 16), y: 16, width: width, height: 188)
             card.isHovered = index == 0
             card.setThumbnail(nil, animated: false)

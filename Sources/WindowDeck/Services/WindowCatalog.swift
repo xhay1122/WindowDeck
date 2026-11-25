@@ -32,6 +32,10 @@ final class WindowCatalog {
     var onChange: (() -> Void)?
     /// 窗口失去焦点（用于缩略图预热）。
     var onWindowLostFocus: ((WindowInfo) -> Void)?
+    /// 前台应用窗口标题变化（用于浏览器切标签页时缓存预览图），参数为变化后的窗口与 bundleID。
+    var onWindowTitleChanged: ((WindowInfo, String?) -> Void)?
+    /// 应用退出或不再追踪（用于释放按 pid 关联的辅助缓存）。
+    var onAppUntracked: ((pid_t) -> Void)?
 
     private(set) var frontmostPID: pid_t?
     private var records: [pid_t: AppRecord] = [:]
@@ -204,6 +208,7 @@ final class WindowCatalog {
         record.tracker.stop()
         for id in record.windows.keys { lastFocused[id] = nil }
         readOnlyOtherSpace[pid] = nil
+        onAppUntracked?(pid)
         scheduleChange()
     }
 
@@ -223,16 +228,24 @@ final class WindowCatalog {
         switch event {
         case let .windows(pid, windows):
             guard var record = records[pid] else { return }
-            let oldIDs = Set(record.windows.keys)
+            let oldWindows = record.windows
+            let oldIDs = Set(oldWindows.keys)
             var dict: [CGWindowID: WindowInfo] = [:]
+            var titleChanged: [WindowInfo] = []
             for var window in windows {
                 window.lastFocusedAt = lastFocused[window.id]
                 dict[window.id] = window
+                if pid == frontmostPID, let previous = oldWindows[window.id], previous.title != window.title {
+                    titleChanged.append(window)
+                }
             }
             record.windows = dict
             records[pid] = record
             for id in oldIDs.subtracting(dict.keys) { lastFocused[id] = nil }
             if oldIDs != Set(dict.keys) { scheduleOtherSpaceScan() }
+            for window in titleChanged {
+                onWindowTitleChanged?(window, record.bundleID)
+            }
             scheduleChange()
 
         case let .focused(pid, windowID):
