@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import Darwin
 import Foundation
 import WindowDeckCore
 
@@ -11,6 +12,8 @@ enum AppTrackerEvent: Sendable {
     case focused(pid: pid_t, windowID: CGWindowID)
     /// AX 调用超时：保留旧数据，标记"未响应"。
     case unresponsive(pid: pid_t, Bool)
+    /// 进程已退出（兜底未收到 NSWorkspace 退出通知的情况）。
+    case terminated(pid: pid_t)
 }
 
 enum WindowAction: Sendable {
@@ -18,6 +21,11 @@ enum WindowAction: Sendable {
     case close
     case toggleMinimize
     case green(GreenAction)
+
+    var isClose: Bool {
+        if case .close = self { return true }
+        return false
+    }
 }
 
 /// 单个应用的 AX 状态与操作。所有可变状态只在 `queue` 上访问，因此标记为 @unchecked Sendable。
@@ -35,6 +43,7 @@ final class AppTracker: @unchecked Sendable {
     private var windowElements: [CGWindowID: AXUIElement] = [:]
     private var remoteElements: [CGWindowID: AXUIElement] = [:]
     private var observedWindows: Set<CGWindowID> = []
+    private var registeredAppNotifications: Set<String> = []
     private var unresolvableRemote: Set<CGWindowID> = []
     private var refreshScheduled = false
     private var hasSucceededOnce = false
@@ -60,41 +69,79 @@ final class AppTracker: @unchecked Sendable {
     }
 
     func stop() {
-        queue.async {
-            self.stopped = true
-            if let source = self.observerSource {
-                AXObserverThread.shared.remove(source)
-            }
-            self.observer = nil
-            self.observerSource = nil
-            self.windowElements.removeAll()
-            self.remoteElements.removeAll()
-            if let retained = self.retainedSelf {
-                self.retainedSelf = nil
-                DispatchQueue.global().asyncAfter(deadline: .now() + 2) { retained.release() }
-            }
+        queue.async { self.stopOnQueue() }
+    }
+
+    private func stopOnQueue() {
+        stopped = true
+        if let source = observerSource {
+            AXObserverThread.shared.remove(source)
+        }
+        observer = nil
+        observerSource = nil
+        windowElements.removeAll()
+        remoteElements.removeAll()
+        observedWindows.removeAll()
+        registeredAppNotifications.removeAll()
+        if let retained = retainedSelf {
+            retainedSelf = nil
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { retained.release() }
         }
     }
 
     private func startOnQueue(attempt: Int) {
         guard !stopped else { return }
-        if observer == nil {
-            setUpObserver()
+        guard Self.isProcessAlive(pid) else {
+            markTerminated()
+            return
         }
+        let observerReady = setUpObserver()
         let ok = refreshNow()
-        // 刚启动的应用 AX 可能还没就绪：指数退避重试。
-        if !ok, attempt < 5 {
+        // 刚启动的应用 AX 或通知注册可能还没就绪：指数退避重试。
+        if !stopped, (!ok || !observerReady), attempt < 5 {
             let delay = 0.1 * pow(2, Double(attempt))
             queue.asyncAfter(deadline: .now() + delay) { self.startOnQueue(attempt: attempt + 1) }
         }
     }
 
-    private func setUpObserver() {
-        var created: AXObserver?
-        guard AXObserverCreate(pid, axObserverCallback, &created) == .success, let created else { return }
-        let retained = Unmanaged.passRetained(self)
-        retainedSelf = retained
-        let refcon = retained.toOpaque()
+    private static func isProcessAlive(_ pid: pid_t) -> Bool {
+        guard pid > 0 else { return false }
+        if Darwin.kill(pid, 0) == 0 { return true }
+        return Darwin.errno == EPERM
+    }
+
+    private func markTerminated() {
+        guard !stopped else { return }
+        stopOnQueue()
+        onEvent(.terminated(pid: pid))
+    }
+
+    func dropWindows(_ ids: Set<CGWindowID>) {
+        guard !ids.isEmpty else { return }
+        queue.async {
+            guard !self.stopped else { return }
+            for id in ids {
+                self.windowElements[id] = nil
+                self.remoteElements[id] = nil
+            }
+            self.observedWindows.subtract(ids)
+        }
+    }
+
+    /// 创建 AXObserver 并注册应用级通知；返回是否所有通知都已就绪。
+    @discardableResult
+    private func setUpObserver() -> Bool {
+        if observer == nil {
+            var created: AXObserver?
+            guard AXObserverCreate(pid, axObserverCallback, &created) == .success, let created else { return false }
+            let retained = Unmanaged.passRetained(self)
+            retainedSelf = retained
+            let source = AXObserverGetRunLoopSource(created)
+            AXObserverThread.shared.add(source)
+            observer = created
+            observerSource = source
+        }
+        guard let observer, let refcon = retainedSelf?.toOpaque() else { return false }
         let notifications = [
             kAXWindowCreatedNotification,
             kAXFocusedWindowChangedNotification,
@@ -102,13 +149,13 @@ final class AppTracker: @unchecked Sendable {
             kAXApplicationHiddenNotification,
             kAXApplicationShownNotification,
         ]
-        for name in notifications {
-            AXObserverAddNotification(created, appElement, name as CFString, refcon)
+        for name in notifications where !registeredAppNotifications.contains(name) {
+            let err = AXObserverAddNotification(observer, appElement, name as CFString, refcon)
+            if err == .success || err == .notificationAlreadyRegistered || err == .notificationUnsupported {
+                registeredAppNotifications.insert(name)
+            }
         }
-        let source = AXObserverGetRunLoopSource(created)
-        AXObserverThread.shared.add(source)
-        observer = created
-        observerSource = source
+        return registeredAppNotifications.count == notifications.count
     }
 
     private func observe(window element: AXUIElement, id: CGWindowID) {
@@ -179,6 +226,10 @@ final class AppTracker: @unchecked Sendable {
         guard !stopped else { return false }
         let (elements, error) = AX.elements(appElement, kAXWindowsAttribute)
         if error != .success, error != .noValue {
+            if !Self.isProcessAlive(pid) {
+                markTerminated()
+                return false
+            }
             if error == .cannotComplete, hasSucceededOnce, !isUnresponsive {
                 isUnresponsive = true
                 onEvent(.unresponsive(pid: pid, true))
@@ -288,6 +339,15 @@ final class AppTracker: @unchecked Sendable {
 
     func perform(_ action: WindowAction, windowID: CGWindowID, completion: @escaping @Sendable (Bool) -> Void) {
         queue.async {
+            guard !self.stopped else {
+                completion(false)
+                return
+            }
+            guard Self.isProcessAlive(self.pid) else {
+                self.markTerminated()
+                completion(false)
+                return
+            }
             guard let element = self.windowElements[windowID] ?? self.remoteElements[windowID] else {
                 completion(false)
                 return
@@ -307,6 +367,11 @@ final class AppTracker: @unchecked Sendable {
                 ok = AX.set(element, kAXMinimizedAttribute, AX.cfBool(!minimized)) == .success
             case let .green(mode):
                 ok = self.green(element, mode: mode)
+            }
+            if !ok, !Self.isProcessAlive(self.pid) {
+                self.markTerminated()
+                completion(false)
+                return
             }
             self.scheduleRefresh(after: 0.1)
             completion(ok)

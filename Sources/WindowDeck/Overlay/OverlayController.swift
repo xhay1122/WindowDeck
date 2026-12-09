@@ -114,6 +114,7 @@ final class OverlayController: OverlayContentDelegate {
         // 必须在覆盖层成为 key 之前读取前台应用。
         let selfPID = ProcessInfo.processInfo.processIdentifier
         var front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        catalog.reconcileStaleRecords()
         if front == nil || front == selfPID { front = catalog.mostRecentAppPID }
         exposePID = front
         self.mode = mode

@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 import WindowDeckCore
 
@@ -146,6 +147,7 @@ final class WindowCatalog {
     /// 配置变化（排除列表、是否包含 accessory 应用）后重新同步。
     func syncTrackedApps() {
         guard isStarted else { return }
+        reconcileStaleRecords()
         let running = NSWorkspace.shared.runningApplications
         let eligible = Set(running.filter(isEligible).map(\.processIdentifier))
         for pid in records.keys where !eligible.contains(pid) {
@@ -157,8 +159,110 @@ final class WindowCatalog {
     }
 
     func refreshAll() {
+        reconcileStaleRecords()
         for record in records.values { record.tracker.scheduleRefresh(after: 0.05) }
         scheduleOtherSpaceScan()
+    }
+
+    /// 清理已退出进程与 WindowServer 中已不存在的幽灵窗口（例如漏掉退出通知的脚本进程或已关闭的无响应窗口）。
+    func reconcileStaleRecords() {
+        guard isStarted else { return }
+        var changed = false
+        let deadPIDs = records.keys.filter { !Self.isProcessAlive($0) }
+        for pid in deadPIDs {
+            untrack(pid)
+            changed = true
+        }
+        for pid in Array(readOnlyOtherSpace.keys) where records[pid] == nil {
+            readOnlyOtherSpace[pid] = nil
+            changed = true
+        }
+
+        let hasWindows = records.values.contains { !$0.windows.isEmpty } || !readOnlyOtherSpace.isEmpty
+        guard hasWindows,
+              let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            if changed { scheduleChange() }
+            return
+        }
+
+        var rawSystemWindows: [CGWindowID: SystemWindowState] = [:]
+        rawSystemWindows.reserveCapacity(list.count)
+        for info in list {
+            guard let id = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else { continue }
+            let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+            let alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
+            let isOnscreen = (info[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false
+            rawSystemWindows[id] = SystemWindowState(id: id, pid: pid, layer: layer, alpha: alpha, isOnscreen: isOnscreen)
+        }
+
+        let hasUnresponsiveWithWindows = records.values.contains { $0.isUnresponsive && !$0.windows.isEmpty }
+        let currentSpaces = hasUnresponsiveWithWindows && capabilities.spaces ? SkyLight.currentSpaceIDs() : []
+        var enrichedSystemWindows = rawSystemWindows
+
+        if hasUnresponsiveWithWindows, !currentSpaces.isEmpty {
+            for record in records.values where record.isUnresponsive && !record.windows.isEmpty && !record.isHidden {
+                for window in record.windows.values where !window.isMinimized {
+                    guard let sys = enrichedSystemWindows[window.id], !sys.isOnscreen,
+                          let spaces = SkyLight.spaceIDs(for: window.id), !spaces.isEmpty else { continue }
+                    enrichedSystemWindows[window.id] = SystemWindowState(
+                        id: sys.id,
+                        pid: sys.pid,
+                        layer: sys.layer,
+                        alpha: sys.alpha,
+                        isOnscreen: sys.isOnscreen,
+                        spaceIDs: Set(spaces)
+                    )
+                }
+            }
+        }
+
+        for pid in Array(records.keys) {
+            guard var record = records[pid], !record.windows.isEmpty else { continue }
+            let windows = Array(record.windows.values)
+            let result = WindowReconciler.reconcile(
+                windows: windows,
+                pid: pid,
+                isHidden: record.isHidden,
+                isUnresponsive: record.isUnresponsive,
+                systemWindows: enrichedSystemWindows,
+                currentSpaces: currentSpaces
+            )
+            if record.isUnresponsive {
+                let dropped = Set(record.windows.keys).subtracting(result.keepIDs)
+                if !dropped.isEmpty {
+                    for id in dropped {
+                        record.windows[id] = nil
+                        lastFocused[id] = nil
+                    }
+                    records[pid] = record
+                    record.tracker.dropWindows(dropped)
+                    changed = true
+                }
+            } else if result.needsAXRefresh {
+                record.tracker.scheduleRefresh(after: 0.05)
+            }
+        }
+
+        for pid in Array(readOnlyOtherSpace.keys) {
+            guard var dict = readOnlyOtherSpace[pid] else { continue }
+            let result = WindowReconciler.reconcile(
+                windows: Array(dict.values),
+                pid: pid,
+                isHidden: records[pid]?.isHidden ?? false,
+                isUnresponsive: true,
+                systemWindows: enrichedSystemWindows,
+                currentSpaces: currentSpaces
+            )
+            let dropped = Set(dict.keys).subtracting(result.keepIDs)
+            if !dropped.isEmpty {
+                for id in dropped { dict[id] = nil }
+                readOnlyOtherSpace[pid] = dict.isEmpty ? nil : dict
+                changed = true
+            }
+        }
+
+        if changed { scheduleChange() }
     }
 
     /// 解锁后立即刷新一次；刚解锁时 AX 可能尚未就绪，稍后再补一次。
@@ -169,8 +273,18 @@ final class WindowCatalog {
         }
     }
 
+    static func isProcessAlive(_ pid: pid_t) -> Bool {
+        guard pid > 0 else { return false }
+        if let app = NSRunningApplication(processIdentifier: pid), app.isTerminated {
+            return false
+        }
+        if Darwin.kill(pid, 0) == 0 { return true }
+        return Darwin.errno == EPERM
+    }
+
     private func isEligible(_ app: NSRunningApplication) -> Bool {
-        guard app.processIdentifier != selfPID, !app.isTerminated else { return false }
+        let pid = app.processIdentifier
+        guard pid != selfPID, pid > 0, !app.isTerminated, Self.isProcessAlive(pid) else { return false }
         switch app.activationPolicy {
         case .regular: break
         case .accessory: guard settings.includeAccessoryApps else { return false }
@@ -214,11 +328,15 @@ final class WindowCatalog {
 
     private func didActivate(_ app: NSRunningApplication) {
         let pid = app.processIdentifier
-        guard pid != selfPID else { return }
+        guard pid > 0, pid != selfPID else { return }
         frontmostPID = pid
         if records[pid] == nil { track(app) }
         records[pid]?.lastActivatedAt = Date()
         records[pid]?.tracker.reportFocusedWindow()
+        // 启动后延迟建窗的应用（如 iPhone 镜像）在激活时补刷一次窗口列表。
+        if records[pid]?.windows.isEmpty == true {
+            records[pid]?.tracker.scheduleRefresh(after: 0.05)
+        }
         scheduleChange()
     }
 
@@ -261,8 +379,18 @@ final class WindowCatalog {
             scheduleChange()
 
         case let .unresponsive(pid, value):
+            if value, !Self.isProcessAlive(pid) {
+                untrack(pid)
+                return
+            }
             records[pid]?.isUnresponsive = value
+            if value {
+                reconcileStaleRecords()
+            }
             scheduleChange()
+
+        case let .terminated(pid):
+            untrack(pid)
         }
     }
 
@@ -303,7 +431,7 @@ final class WindowCatalog {
             readOnlyOtherSpace[pid] = nil
         }
         for (pid, list) in candidates {
-            guard let tracker = records[pid]?.tracker else { continue }
+            guard Self.isProcessAlive(pid), let tracker = records[pid]?.tracker else { continue }
             let byID = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             tracker.resolveRemoteWindows(Set(byID.keys), budget: 0.15) { [weak self] unresolved in
                 Task { @MainActor [weak self] in
@@ -395,9 +523,21 @@ final class WindowCatalog {
     // MARK: 操作
 
     func perform(_ action: WindowAction, on window: WindowInfo, completion: (@MainActor (Bool) -> Void)? = nil) {
+        guard Self.isProcessAlive(window.pid) else {
+            untrack(window.pid)
+            completion?(action.isClose)
+            return
+        }
         guard let record = records[window.pid] else {
             completion?(false)
             return
+        }
+        if action.isClose, record.isUnresponsive {
+            reconcileStaleRecords()
+            if self.window(window.id) == nil {
+                completion?(true)
+                return
+            }
         }
         if case .focus = action {
             let app = NSRunningApplication(processIdentifier: window.pid)
@@ -429,7 +569,25 @@ final class WindowCatalog {
     }
 
     func quitApp(_ pid: pid_t) {
-        NSRunningApplication(processIdentifier: pid)?.terminate()
+        guard Self.isProcessAlive(pid) else {
+            untrack(pid)
+            return
+        }
+        let wasUnresponsive = records[pid]?.isUnresponsive == true
+        if let app = NSRunningApplication(processIdentifier: pid) {
+            let sent = wasUnresponsive ? app.forceTerminate() : app.terminate()
+            if !sent {
+                app.forceTerminate()
+            }
+        } else {
+            Darwin.kill(pid, SIGTERM)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.records[pid] != nil, !Self.isProcessAlive(pid) else { return }
+                self.untrack(pid)
+            }
+        }
     }
 
     func activateApp(_ pid: pid_t) {
