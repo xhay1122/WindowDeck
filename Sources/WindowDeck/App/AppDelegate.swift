@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var hotkeys: HotkeyService!
     private(set) var catalog: WindowCatalog!
     private(set) var overlay: OverlayController!
+    private(set) var floatingWheel: FloatingWheelController!
 
     private var menuBar: MenuBarController!
     private var settingsWindow: SettingsWindowController?
@@ -28,13 +29,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         catalog = WindowCatalog(settingsStore: settingsStore, capabilities: capabilities)
         tabPreviews.attach(thumbnails: thumbnails, catalog: catalog)
         overlay = OverlayController(catalog: catalog, thumbnails: thumbnails, tabPreviews: tabPreviews, settingsStore: settingsStore)
+        floatingWheel = FloatingWheelController(catalog: catalog, settingsStore: settingsStore)
         menuBar = MenuBarController(app: self)
 
         settingsStore.observe { [weak self] new, old in
             self?.settingsDidChange(new, old: old)
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.overlay.screensDidChange() }
+            MainActor.assumeIsolated {
+                self?.overlay.screensDidChange()
+                self?.floatingWheel.screensDidChange()
+            }
         }
 
         // 快捷键不依赖辅助功能权限，先注册；默认没有快捷键。
@@ -96,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         catalog.onChange = { [weak self] in
             self?.overlay.catalogDidChange()
+            self?.floatingWheel.catalogDidChange()
         }
         catalog.onWindowLostFocus = { [weak self] window in
             guard let self, self.settingsStore.settings.showThumbnails else { return }
@@ -116,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.overlay.trigger(direction == .up ? .deck : .expose, source: .gesture)
         }
         gesture.configure(settings.gesture)
+        floatingWheel.start()
 
         // 预热缩略图缓存，保证第一次打开就有内容。
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -159,6 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         menuBar.refresh()
         overlay.catalogDidChange()
+        floatingWheel.settingsDidChange()
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
@@ -177,6 +185,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func showDeck() { overlay.trigger(.deck, source: .menu) }
     func showExpose() { overlay.trigger(.expose, source: .menu) }
+
+    func toggleFloatingWheel() {
+        settingsStore.update { $0.floatingWheel.enabled.toggle() }
+    }
 
     func toggleGesturePaused() {
         gesturePaused.toggle()

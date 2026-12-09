@@ -216,11 +216,155 @@ enum DevTools {
             settings.titleStyle.background = .bar
             render("deck-bar", mode: .deck)
             render("expose-bar", mode: .expose)
+            renderFloatingWheelShowcase(dark: isDark, to: dir.appendingPathComponent(isDark ? "floating-wheel.png" : "floating-wheel-light.png"))
         }
     }
 
-    private static func write(view: NSView, dark: Bool, to url: URL) {
-        let scale: CGFloat = 1
+    private final class FlippedPreviewCanvas: NSView {
+        override var isFlipped: Bool { true }
+    }
+
+    /// 离屏渲染悬浮球各数量（0…12）、多页胶囊、悬停状态、名称气泡与多窗口子菜单，用于视觉验收。
+    private static func renderFloatingWheelShowcase(dark: Bool, to url: URL) {
+        let canvasSize = CGSize(width: 1120, height: 680)
+        let canvas = FlippedPreviewCanvas(frame: CGRect(origin: .zero, size: canvasSize))
+        canvas.wantsLayer = true
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: canvasSize), styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = canvas
+
+        let iconPalette: [(String, NSColor, String)] = [
+            ("Code", .systemBlue, "C"),
+            ("Safari", .systemTeal, "S"),
+            ("Terminal", .init(white: 0.16, alpha: 1), ">_"),
+            ("Slack", .systemPurple, "#"),
+            ("Finder", .systemCyan, "F"),
+            ("Notes", .systemYellow, "N"),
+            ("Music", .systemPink, "♪"),
+            ("Mail", .systemIndigo, "@"),
+            ("Arc", .systemOrange, "A"),
+            ("Figma", .systemRed, "Fi"),
+            ("Preview", .systemGreen, "P"),
+            ("Termius", .systemMint, "T"),
+        ]
+
+        func sampleIcon(_ idx: Int) -> NSImage {
+            let (_, color, glyph) = iconPalette[idx % iconPalette.count]
+            let raw = NSImage(size: NSSize(width: 128, height: 128), flipped: false) { r in
+                let inset = r.insetBy(dx: 10, dy: 10)
+                color.setFill()
+                NSBezierPath(roundedRect: inset, xRadius: 26, yRadius: 26).fill()
+                let fg: NSColor = color == .systemYellow ? .black : .white
+                let attr = NSAttributedString(
+                    string: glyph,
+                    attributes: [.font: NSFont.systemFont(ofSize: 48, weight: .bold), .foregroundColor: fg]
+                )
+                let sz = attr.size()
+                attr.draw(at: NSPoint(x: inset.midX - sz.width / 2, y: inset.midY - sz.height / 2))
+                return true
+            }
+            return FloatingWheelController.makeCircularIcon(from: raw)
+        }
+
+        func makeItems(_ count: Int) -> [FloatingWheelAppItem] {
+            (0..<count).map { i in
+                let spec = iconPalette[i % iconPalette.count]
+                let winCount = i == 0 ? 3 : (i == 3 ? 2 : 1)
+                let windows = (0..<winCount).map { w in
+                    var info = WindowInfo(
+                        id: CGWindowID(i * 10 + w + 1),
+                        pid: pid_t(i + 1),
+                        title: w == 0 ? "FloatingWheelView.swift — WindowDeck" : (w == 1 ? "Design Spec — Overview" : "Scratchpad"),
+                        frame: CGRect(x: 0, y: 0, width: 1200, height: 800)
+                    )
+                    if w == 2 { info.isMinimized = true }
+                    return info
+                }
+                let app = AppInfo(pid: pid_t(i + 1), bundleID: "com.demo.\(spec.0.lowercased())", name: spec.0, windowIDs: windows.map(\.id))
+                return FloatingWheelAppItem(app: app, windows: windows, isFrontmost: i == 0)
+            }
+        }
+
+        let cases: [(label: String, count: Int, maxItems: Int, hoverIdx: Int?, active: Bool)] = [
+            ("0 apps", 0, 8, nil, true),
+            ("1 app", 1, 8, nil, true),
+            ("2 apps", 2, 8, nil, true),
+            ("3 apps", 3, 8, 0, true),
+            ("4 apps", 4, 8, nil, true),
+            ("5 apps", 5, 8, nil, true),
+            ("6 rosette", 6, 8, 1, true),
+            ("7 rosette", 7, 8, nil, true),
+            ("8 rosette", 8, 8, 0, true),
+            ("9 (p1/2)", 9, 8, 2, true),
+            ("9 (p2/2)", 9, 8, nil, true),
+            ("12 rosette", 12, 12, 4, true),
+        ]
+
+        let cols = 6
+        let cellW: CGFloat = 175
+        let cellH: CGFloat = 185
+        for (idx, c) in cases.enumerated() {
+            let col = idx % cols
+            let row = idx / cols
+            let cellOrigin = CGPoint(x: 32 + CGFloat(col) * cellW, y: 24 + CGFloat(row) * cellH)
+
+            let items = makeItems(c.count)
+            let pageIdx = c.label.contains("p2/2") ? 1 : 0
+            let page = FloatingWheelGeometry.layout(items: items, page: pageIdx, maxItems: c.maxItems)
+            let wheel = FloatingWheelView(frame: CGRect(
+                x: cellOrigin.x + (cellW - page.panelSize) / 2,
+                y: cellOrigin.y + (cellH - 22 - page.panelSize) / 2,
+                width: page.panelSize,
+                height: page.panelSize
+            ))
+            wheel.configure(idleOpacity: 0.42, page: page, animated: false, reduceMotion: true) { item in
+                sampleIcon(Int(item.app.pid - 1))
+            }
+            let hoverPID = c.hoverIdx.flatMap { i in page.slots.indices.contains(i) ? page.slots[i].item.app.pid : nil }
+            wheel.setPreviewState(active: c.active, hoveredPID: hoverPID)
+            canvas.addSubview(wheel)
+
+            let caption = NSTextField(labelWithString: c.label)
+            caption.font = .systemFont(ofSize: 11, weight: .medium)
+            caption.textColor = dark ? NSColor.white.withAlphaComponent(0.75) : NSColor.black.withAlphaComponent(0.7)
+            caption.alignment = .center
+            caption.frame = CGRect(x: cellOrigin.x, y: cellOrigin.y + cellH - 20, width: cellW, height: 16)
+            canvas.addSubview(caption)
+        }
+
+        // 底部展示：带名称气泡（短名 + 带窗口标题）、闲置半透明状态与多窗口子菜单
+        let badgeShort = FloatingWheelBadgeView(frame: .zero)
+        let shortSize = badgeShort.configure(appName: "Termius", detail: nil)
+        badgeShort.frame = CGRect(x: 60, y: 455, width: shortSize.width, height: shortSize.height)
+        canvas.addSubview(badgeShort)
+
+        let badgeLong = FloatingWheelBadgeView(frame: .zero)
+        let longSize = badgeLong.configure(appName: "Code", detail: "FloatingWheelView.swift — WindowDeck")
+        badgeLong.frame = CGRect(x: 60, y: 495, width: longSize.width, height: longSize.height)
+        canvas.addSubview(badgeLong)
+
+        let idleItems = makeItems(6)
+        let idlePage = FloatingWheelGeometry.layout(items: idleItems, page: 0, maxItems: 8)
+        let idleWheel = FloatingWheelView(frame: CGRect(x: 380, y: 445, width: idlePage.panelSize, height: idlePage.panelSize))
+        idleWheel.configure(idleOpacity: 0.42, page: idlePage, animated: false, reduceMotion: true) { item in
+            sampleIcon(Int(item.app.pid - 1))
+        }
+        idleWheel.setPreviewState(active: false, hoveredPID: nil)
+        canvas.addSubview(idleWheel)
+
+        let popover = FloatingWheelPopoverView(frame: .zero)
+        let multiItem = makeItems(1)[0]
+        let popSize = popover.configure(item: multiItem, icon: sampleIcon(0), cleanup: TitleCleanup())
+        popover.frame = CGRect(x: 560, y: 445, width: popSize.width, height: popSize.height)
+        canvas.addSubview(popover)
+
+        canvas.layoutSubtreeIfNeeded()
+        canvas.displayIfNeeded()
+        write(view: canvas, dark: dark, scale: 2, to: url)
+        print("rendered \(url.lastPathComponent)")
+    }
+
+    private static func write(view: NSView, dark: Bool, scale: CGFloat = 1, to url: URL) {
         let size = view.bounds.size
         guard let context = CGContext(
             data: nil,

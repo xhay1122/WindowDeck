@@ -262,3 +262,19 @@
 "正在获取当前页面画面…" = "Capturing current tab…";
 "未访问过的后台标签\n切换查看后将自动缓存预览" = "Unvisited background tab\nPreview will be cached after viewing";
 "点击预览或按 ↵ 切换  ·  ⌘W 关闭标签" = "Click preview or press ↵ to switch  ·  ⌘W to close";
+
+"悬浮球" = "Floating Orb";
+"显示桌面悬浮球" = "Show Floating Orb";
+"启用桌面悬浮球" = "Enable Floating Orb";
+"在桌面上显示可自由拖动的圆形半透明悬浮球，直接展示当前屏幕打开的应用图标，点击即可切换到对应窗口。" = "Show a draggable translucent circular orb that directly displays icons of apps open on the current display. Click any icon to switch to its window.";
+"多显示器与交互" = "Displays & Interaction";
+"多显示器模式" = "Multi-display mode";
+"单个可跨屏拖动" = "Single orb (draggable across displays)";
+"每块屏幕一个" = "One per display";
+"多窗口应用悬停展开窗口列表" = "Expand window list for multi-window apps";
+"开启后，悬停在有多个窗口的应用图标上会列出各窗口标题以直达指定窗口；关闭后，点击图标直接切换到当前屏幕最近使用的窗口。" = "When on, hovering an app with multiple windows lists its window titles so you can jump directly to one. When off, clicking the app icon switches to its most recently used window on this display.";
+"外观与位置" = "Appearance & Position";
+"闲置不透明度 %lld%%" = "Idle opacity %lld%%";
+"每页最多显示 %lld 个应用" = "Max %lld apps per page";
+"如果悬浮球被拖到角落或拔掉外接显示器后位置不合适，可以恢复默认位置。" = "Reset if the orb was dragged into a corner or became hard to reach after disconnecting a display.";
+"重置悬浮球位置" = "Reset Orb Position";

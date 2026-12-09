@@ -54,6 +54,67 @@ public enum MultiDisplayMode: String, Codable, Sendable, CaseIterable {
     case allOnMouseScreen
 }
 
+/// 桌面悬浮球的多屏策略。
+public enum FloatingWheelMultiDisplayMode: String, Codable, Sendable, CaseIterable {
+    /// 单个可跨屏拖动的悬浮球，显示当前所在屏幕的应用。
+    case singleDraggable
+    /// 每块屏幕各显示一个独立悬浮球，各自显示本屏应用。
+    case perScreen
+}
+
+/// 悬浮球在所属屏幕 visibleFrame 内的归一化中心位置（0…1）。
+public struct FloatingWheelPosition: Codable, Sendable, Equatable {
+    public var normalizedX: Double
+    public var normalizedY: Double
+
+    public init(normalizedX: Double = 0.96, normalizedY: Double = 0.5) {
+        self.normalizedX = min(max(normalizedX, 0), 1)
+        self.normalizedY = min(max(normalizedY, 0), 1)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = FloatingWheelPosition()
+        normalizedX = min(max(c.value(.normalizedX, default: d.normalizedX), 0), 1)
+        normalizedY = min(max(c.value(.normalizedY, default: d.normalizedY), 0), 1)
+    }
+}
+
+public struct FloatingWheelSettings: Codable, Sendable, Equatable {
+    public static let idleOpacityRange: ClosedRange<Double> = 0.15...1.0
+    public static let maxItemsRange: ClosedRange<Int> = 4...12
+
+    public var enabled: Bool = true
+    public var multiDisplay: FloatingWheelMultiDisplayMode = .singleDraggable
+    /// 闲置状态的不透明度。
+    public var idleOpacity: Double = 0.42
+    /// 对有多个窗口的应用，悬停图标时展开窗口列表以选择具体窗口；关闭时点击直接聚焦最近窗口。
+    public var expandMultiWindowApps: Bool = true
+    /// 转盘单页最多展示的应用数量，超出可通过滚轮翻页。
+    public var maxItems: Int = 8
+    /// 单球模式下最近所在的显示器 ID（CGDirectDisplayID）。
+    public var singleDisplayID: UInt32?
+    /// 单球模式的位置。
+    public var singlePosition: FloatingWheelPosition?
+    /// 每屏独立模式下，按显示器 ID 字符串保存的位置。
+    public var positionsByDisplayID: [String: FloatingWheelPosition] = [:]
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = FloatingWheelSettings()
+        enabled = c.value(.enabled, default: d.enabled)
+        multiDisplay = c.value(.multiDisplay, default: d.multiDisplay)
+        idleOpacity = min(max(c.value(.idleOpacity, default: d.idleOpacity), Self.idleOpacityRange.lowerBound), Self.idleOpacityRange.upperBound)
+        expandMultiWindowApps = c.value(.expandMultiWindowApps, default: d.expandMultiWindowApps)
+        maxItems = min(max(c.value(.maxItems, default: d.maxItems), Self.maxItemsRange.lowerBound), Self.maxItemsRange.upperBound)
+        singleDisplayID = c.value(.singleDisplayID, default: d.singleDisplayID)
+        singlePosition = c.value(.singlePosition, default: d.singlePosition)
+        positionsByDisplayID = c.value(.positionsByDisplayID, default: d.positionsByDisplayID)
+    }
+}
+
 /// 快捷键：Carbon 虚拟键码 + Carbon 修饰键掩码。
 public struct KeyCombo: Codable, Sendable, Hashable {
     public var keyCode: UInt32
@@ -215,6 +276,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     // 触发
     public var gesture = GestureSettings()
     public var hotkeys = HotkeySettings()
+    public var floatingWheel = FloatingWheelSettings()
 
     // 展示
     /// false = 仅标题模式（F5）。
@@ -251,6 +313,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         schemaVersion = c.value(.schemaVersion, default: d.schemaVersion)
         gesture = c.value(.gesture, default: d.gesture)
         hotkeys = c.value(.hotkeys, default: d.hotkeys)
+        floatingWheel = c.value(.floatingWheel, default: d.floatingWheel)
         showThumbnails = c.value(.showThumbnails, default: d.showThumbnails)
         thumbnailQuality = c.value(.thumbnailQuality, default: d.thumbnailQuality)
         titleStyle = c.value(.titleStyle, default: d.titleStyle)

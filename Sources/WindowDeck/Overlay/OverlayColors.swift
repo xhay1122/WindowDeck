@@ -71,6 +71,76 @@ enum OverlayColors {
         dynamic(dark: NSColor.white.withAlphaComponent(alpha), light: NSColor.black.withAlphaComponent(alpha * 0.6))
     }
 
+    // MARK: 悬浮球
+
+    /// 悬浮球外圈描边（闲置 / 活跃）。
+    static var wheelOuterBorder: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.20), light: NSColor.black.withAlphaComponent(0.11))
+    }
+
+    static var wheelOuterBorderActive: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.34), light: NSColor.black.withAlphaComponent(0.18))
+    }
+
+    /// 悬浮球内圈高光描边（增强玻璃边缘层次）。
+    static var wheelInnerRim: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.12), light: NSColor.white.withAlphaComponent(0.62))
+    }
+
+    /// 悬浮球玻璃底衬微调色，保证在纯白或纯黑壁纸上都具备清晰轮廓。
+    static var wheelTint: NSColor {
+        dynamic(dark: NSColor(white: 0.12, alpha: 0.22), light: NSColor(white: 1.0, alpha: 0.34))
+    }
+
+    /// 悬浮球顶部玻璃高光渐变（上 → 中 → 下）。
+    static var wheelSpecularTop: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.15), light: NSColor.white.withAlphaComponent(0.56))
+    }
+
+    static var wheelSpecularMid: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.02), light: NSColor.white.withAlphaComponent(0.10))
+    }
+
+    static var wheelSpecularBottom: NSColor {
+        dynamic(dark: NSColor.black.withAlphaComponent(0.10), light: NSColor.black.withAlphaComponent(0.04))
+    }
+
+    /// 悬浮球图标槽位悬停 / 按下圆形高亮。
+    static var wheelSlotHoverFill: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.20), light: NSColor.black.withAlphaComponent(0.09))
+    }
+
+    static var wheelSlotPressedFill: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.28), light: NSColor.black.withAlphaComponent(0.15))
+    }
+
+    static var wheelSlotHoverBorder: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.42), light: NSColor.black.withAlphaComponent(0.18))
+    }
+
+    /// 多窗口计数角标外圈分割描边，使角标在彩色应用图标上依然清晰可辨。
+    static var wheelBadgeCutoutBorder: NSColor {
+        dynamic(dark: NSColor(white: 0.10, alpha: 0.84), light: NSColor.white.withAlphaComponent(0.94))
+    }
+
+    /// 页码胶囊底色与描边。
+    static var wheelPagePillFill: NSColor {
+        dynamic(dark: NSColor(white: 0.14, alpha: 0.82), light: NSColor(white: 0.98, alpha: 0.88))
+    }
+
+    static var wheelPagePillHoverFill: NSColor {
+        dynamic(dark: NSColor(white: 0.22, alpha: 0.92), light: NSColor(white: 0.92, alpha: 0.96))
+    }
+
+    /// 悬浮球子菜单与名称气泡边框及分割线。
+    static var wheelPopoverBorder: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.18), light: NSColor.black.withAlphaComponent(0.11))
+    }
+
+    static var wheelSeparator: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.10), light: NSColor.black.withAlphaComponent(0.08))
+    }
+
     /// 覆盖层文字阴影。阴影在图层上是静态 CGColor，外观变化后需要重新生成。
     @MainActor
     static func shadow(for view: NSView) -> NSShadow {

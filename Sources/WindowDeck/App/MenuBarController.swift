@@ -48,6 +48,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let expose = item("显示当前应用窗口", #selector(showExpose))
         if let combo = settings.hotkeys.expose { expose.title += "    " + KeyComboFormatter.string(for: combo) }
         menu.addItem(expose)
+        let wheel = item("显示桌面悬浮球", #selector(toggleFloatingWheel))
+        wheel.state = settings.floatingWheel.enabled ? .on : .off
+        menu.addItem(wheel)
         menu.addItem(.separator())
 
         if settings.gesture.enabled, app.capabilities.gesture {
@@ -100,6 +103,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func showExpose() {
         DispatchQueue.main.async { MainActor.assumeIsolated { self.app?.showExpose() } }
     }
+
+    @objc private func toggleFloatingWheel() { app?.toggleFloatingWheel() }
 
     @objc private func togglePause() { app?.toggleGesturePaused() }
     @objc private func openTrackpad() { PermissionService.openTrackpadSettings() }

@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import WindowDeckCore
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, appearance, deck, expose, trafficLights, filter, diagnostics
+    case general, appearance, deck, expose, floatingWheel, trafficLights, filter, diagnostics
 
     var id: String { rawValue }
 
@@ -16,6 +16,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .appearance: String(localized: "外观")
         case .deck: String(localized: "牌堆")
         case .expose: String(localized: "当前应用")
+        case .floatingWheel: String(localized: "悬浮球")
         case .trafficLights: String(localized: "红绿灯")
         case .filter: String(localized: "过滤")
         case .diagnostics: String(localized: "权限与诊断")
@@ -28,6 +29,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .appearance: "paintbrush"
         case .deck: "rectangle.stack"
         case .expose: "macwindow.on.rectangle"
+        case .floatingWheel: "circle.hexagongrid"
         case .trafficLights: "circle.circle"
         case .filter: "line.3.horizontal.decrease.circle"
         case .diagnostics: "stethoscope"
@@ -87,6 +89,7 @@ struct SettingsView: View {
                 case .appearance: AppearanceSettingsView(store: store)
                 case .deck: DeckSettingsView(store: store)
                 case .expose: ExposeSettingsView(store: store)
+                case .floatingWheel: FloatingWheelSettingsView(app: app, store: store)
                 case .trafficLights: TrafficLightSettingsView(store: store)
                 case .filter: FilterSettingsView(store: store)
                 case .diagnostics: DiagnosticsView(app: app, store: store)
@@ -391,6 +394,59 @@ private struct ExposeSettingsView: View {
             } footer: {
                 Text("在当前应用视图中按 ⇥ / ⇧⇥ 切换到其他应用的窗口。")
                     .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private struct FloatingWheelSettingsView: View {
+    let app: AppDelegate
+    @Bindable var store: SettingsStore
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("启用桌面悬浮球", isOn: $store.settings.floatingWheel.enabled)
+            } footer: {
+                Text("在桌面上显示可自由拖动的圆形半透明悬浮球，直接展示当前屏幕打开的应用图标，点击即可切换到对应窗口。")
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("多显示器与交互") {
+                Picker("多显示器模式", selection: $store.settings.floatingWheel.multiDisplay) {
+                    Text("单个可跨屏拖动").tag(FloatingWheelMultiDisplayMode.singleDraggable)
+                    Text("每块屏幕一个").tag(FloatingWheelMultiDisplayMode.perScreen)
+                }
+                .pickerStyle(.segmented)
+                .disabled(!store.settings.floatingWheel.enabled)
+
+                Toggle("多窗口应用悬停展开窗口列表", isOn: $store.settings.floatingWheel.expandMultiWindowApps)
+                    .disabled(!store.settings.floatingWheel.enabled)
+
+                Text("开启后，悬停在有多个窗口的应用图标上会列出各窗口标题以直达指定窗口；关闭后，点击图标直接切换到当前屏幕最近使用的窗口。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("外观与位置") {
+                LabeledContent("闲置不透明度 \(Int((store.settings.floatingWheel.idleOpacity * 100).rounded()))%") {
+                    Slider(value: $store.settings.floatingWheel.idleOpacity, in: FloatingWheelSettings.idleOpacityRange, step: 0.05)
+                }
+                .disabled(!store.settings.floatingWheel.enabled)
+
+                Stepper("每页最多显示 \(store.settings.floatingWheel.maxItems) 个应用", value: $store.settings.floatingWheel.maxItems, in: FloatingWheelSettings.maxItemsRange)
+                    .disabled(!store.settings.floatingWheel.enabled)
+
+                HStack {
+                    Text("如果悬浮球被拖到角落或拔掉外接显示器后位置不合适，可以恢复默认位置。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("重置悬浮球位置") {
+                        app.floatingWheel.resetPositions()
+                    }
+                    .disabled(!store.settings.floatingWheel.enabled)
+                }
             }
         }
     }
