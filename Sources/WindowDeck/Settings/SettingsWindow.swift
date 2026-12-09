@@ -347,6 +347,19 @@ private struct DeckSettingsView: View {
                 Text("同一应用的窗口叠成一摞，最近使用的在最前。每层后面的卡片露出\"标题 + 一截窗口内容\"，标题字号越大，露出的部分越高。")
                     .foregroundStyle(.secondary)
             }
+            Section {
+                Picker("竖屏与异形窗口", selection: $store.settings.deck.aspectMode) {
+                    Text("居中完整").tag(DeckAspectMode.smartFit)
+                    Text("还原比例").tag(DeckAspectMode.adaptiveCard)
+                    Text("裁切填满").tag(DeckAspectMode.fillTop)
+                }
+                .pickerStyle(.segmented)
+            } header: {
+                Text("窗口比例")
+            } footer: {
+                Text("影响牌堆中竖屏（如 iPhone 镜像）或极宽窗口的展示：居中完整保持所有卡片外框统一并完整显示画面；还原比例按窗口真实比例调整卡片宽高；裁切填满始终从顶部裁切铺满卡片。")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }

@@ -97,6 +97,118 @@ struct DeckLayoutTests {
         #expect(contained(region, in: screen))
         #expect(region.width == 640)
     }
+
+    @Test func adaptivePortraitCardUsesHeadroomAndKeepsRowBaselineAligned() {
+        let decks = [
+            DeckItem(appID: 1, windowIDs: [1, 2, 3, 4, 5], frontWindowSize: CGSize(width: 1440, height: 900)),
+            DeckItem(appID: 2, windowIDs: [6], frontWindowSize: CGSize(width: 326, height: 718)),
+            DeckItem(appID: 3, windowIDs: [7], frontWindowSize: CGSize(width: 2400, height: 320)),
+        ]
+        let result = DeckLayout.compute(DeckLayoutInput(
+            decks: decks,
+            bounds: screen,
+            titleBandHeight: 44,
+            contentPeek: 36,
+            maxStackDepth: 5,
+            adaptiveCardAspect: true
+        ))
+        #expect(!result.needsScrolling)
+        #expect(!overlaps(result.decks.map(\.stackFrame)))
+        for deck in result.decks {
+            #expect(contained(deck.stackFrame, in: screen))
+            for card in deck.cards { #expect(contained(card.frame, in: screen)) }
+        }
+        let landscape = result.decks[0].cards[0].frame
+        let portrait = result.decks[1].cards[0].frame
+        let ultraWide = result.decks[2].cards[0].frame
+        // 竖屏卡向上借用空间拉高并收窄；极宽卡压低高度；三者底线（header）完全齐平。
+        #expect(portrait.height > landscape.height + 20)
+        #expect(portrait.width < landscape.width - 20)
+        #expect(ultraWide.height < landscape.height - 10)
+        #expect(abs(portrait.maxY - landscape.maxY) <= 1)
+        #expect(abs(ultraWide.maxY - landscape.maxY) <= 1)
+        #expect(Set(result.decks.map(\.headerFrame.minY)).count == 1)
+        // 还原比例模式下同行卡片按实际宽度紧凑排列，相邻左右间距统一为 spacing 且整行居中。
+        let gap1 = portrait.minX - landscape.maxX
+        let gap2 = ultraWide.minX - portrait.maxX
+        #expect(abs(gap1 - 32) <= 1.5)
+        #expect(abs(gap2 - 32) <= 1.5)
+        let leftMargin = landscape.minX - screen.minX
+        let rightMargin = screen.maxX - ultraWide.maxX
+        #expect(abs(leftMargin - rightMargin) <= 1.5)
+        #expect(!overlaps(result.decks.map(\.headerFrame)))
+        for deck in result.decks {
+            #expect(contained(deck.headerFrame, in: screen))
+        }
+    }
+}
+
+@Suite("ThumbnailLayout")
+struct ThumbnailLayoutTests {
+    @Test func fitModeSwitchesForPortraitAndUltraWide() {
+        let box = CGSize(width: 360, height: 180)
+        #expect(ThumbnailLayout.fitMode(imageSize: CGSize(width: 326, height: 718), containerSize: box, aspectMode: .smartFit, isBackCard: false) == .fitCenter)
+        #expect(ThumbnailLayout.fitMode(imageSize: CGSize(width: 326, height: 718), containerSize: box, aspectMode: .smartFit, isBackCard: true) == .fillTop)
+        #expect(ThumbnailLayout.fitMode(imageSize: CGSize(width: 326, height: 718), containerSize: box, aspectMode: .adaptiveCard, isBackCard: false) == .fitCenter)
+        #expect(ThumbnailLayout.fitMode(imageSize: CGSize(width: 326, height: 718), containerSize: box, aspectMode: .fillTop, isBackCard: false) == .fillTop)
+        #expect(ThumbnailLayout.fitMode(imageSize: CGSize(width: 1440, height: 900), containerSize: box, aspectMode: .smartFit, isBackCard: false) == .fillTop)
+        #expect(ThumbnailLayout.fitMode(imageSize: CGSize(width: 2400, height: 300), containerSize: box, aspectMode: .smartFit, isBackCard: false) == .fitCenter)
+        #expect(ThumbnailLayout.fitMode(imageSize: CGSize(width: 2400, height: 300), containerSize: box, aspectMode: .smartFit, isBackCard: true) == .fillTop)
+    }
+
+    @Test func fitRectCentersAndPreservesAspect() {
+        let bounds = CGRect(x: 0, y: 0, width: 360, height: 180)
+        let rect = ThumbnailLayout.fitRect(imageSize: CGSize(width: 326, height: 718), in: bounds)
+        #expect(bounds.contains(rect))
+        #expect(abs(rect.midX - bounds.midX) <= 1)
+        #expect(abs(rect.midY - bounds.midY) <= 1)
+        #expect(abs((rect.width / rect.height) - (326.0 / 718.0)) < 0.03)
+    }
+
+    @Test(arguments: [
+        CGImageAlphaInfo.premultipliedLast.rawValue,
+        CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue,
+    ])
+    func trimTransparentEdgesRemovesTransparentMargins(_ bitmapInfo: UInt32) {
+        let w = 120
+        let h = 200
+        let ctx = CGContext(
+            data: nil,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: bitmapInfo
+        )!
+        ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
+        // CGContext 原点在左下：y=10...150 对应图像顶向下 y=50...190（顶部留 50px，底部留 10px，左右各留 14px）。
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 14, y: 10, width: 92, height: 140))
+        let raw = ctx.makeImage()!
+
+        let trimmed = ThumbnailLayout.trimTransparentEdges(raw)
+        #expect(trimmed.width == 92)
+        #expect(trimmed.height == 140)
+    }
+
+    @Test func trimTransparentEdgesKeepsOpaqueImagesUnchanged() {
+        let ctx = CGContext(
+            data: nil,
+            width: 100,
+            height: 80,
+            bitsPerComponent: 8,
+            bytesPerRow: 100 * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        ctx.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 80))
+        let raw = ctx.makeImage()!
+
+        let trimmed = ThumbnailLayout.trimTransparentEdges(raw)
+        #expect(trimmed.width == 100 && trimmed.height == 80)
+    }
 }
 
 @Suite("ExposeLayout")

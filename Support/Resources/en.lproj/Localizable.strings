@@ -157,6 +157,12 @@
 "悬停牌堆时展开" = "Expand deck on hover";
 "显示没有窗口的应用" = "Show apps without windows";
 "同一应用的窗口叠成一摞，最近使用的在最前。每层后面的卡片露出\"标题 + 一截窗口内容\"，标题字号越大，露出的部分越高。" = "Windows of the same app are stacked with the most recently used on top. Each card behind shows its title plus a strip of content; larger title fonts reveal more.";
+"窗口比例" = "Window Proportions";
+"竖屏与异形窗口" = "Tall & Wide Windows";
+"居中完整" = "Fit in Card";
+"还原比例" = "Match Window";
+"裁切填满" = "Crop to Fill";
+"影响牌堆中竖屏（如 iPhone 镜像）或极宽窗口的展示：居中完整保持所有卡片外框统一并完整显示画面；还原比例按窗口真实比例调整卡片宽高；裁切填满始终从顶部裁切铺满卡片。" = "Controls how portrait (e.g. iPhone Mirroring) or ultra-wide windows appear in the deck: Fit in Card keeps uniform card frames and shows the whole window; Match Window resizes the card to the window's proportions; Crop to Fill crops from the top to fill the card.";
 "已收起的窗口放在底部条带" = "Put minimized windows in a bottom strip";
 "其他桌面的窗口单独分组" = "Group windows from other desktops separately";
 "在当前应用视图中按 ⇥ / ⇧⇥ 切换到其他应用的窗口。" = "In the current app view, press ⇥ / ⇧⇥ to switch to other apps' windows.";

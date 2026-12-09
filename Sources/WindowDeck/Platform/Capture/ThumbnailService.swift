@@ -185,7 +185,8 @@ final class ThumbnailService {
         config.captureResolution = .best
         let filter = SCContentFilter(desktopIndependentWindow: window)
         do {
-            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let raw = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            return ThumbnailLayout.trimTransparentEdges(raw)
         } catch {
             Log.capture.debug("capture \(window.windowID) failed: \(error.localizedDescription, privacy: .public)")
             return nil

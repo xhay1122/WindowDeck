@@ -199,6 +199,8 @@ enum DevTools {
             dark = isDark
             settings = AppSettings()
             render("deck", mode: .deck)
+            render("deck-adaptive", mode: .deck) { $0.deck.aspectMode = .adaptiveCard }
+            render("deck-fill", mode: .deck) { $0.deck.aspectMode = .fillTop }
             render("deck-large-title", mode: .deck) { $0.titleStyle.fontSize = 26; $0.titleStyle.maxLines = 2; $0.trafficLights.visibility = .always }
             render("expose", mode: .expose) { $0.trafficLights.visibility = .always }
             render("deck-title-only", mode: .deck) { $0.showThumbnails = false; $0.titleStyle.fontSize = 18 }
@@ -259,24 +261,30 @@ enum DevTools {
             ("飞书", nil, ["产品周会纪要（2026-11-05）", "设计评审：WindowDeck 交互稿", ""]),
             ("Finder", "com.apple.finder", ["下载", "文稿"]),
             ("预览", "com.apple.Preview", ["technical-design.pdf"]),
+            ("iPhone 镜像", "com.apple.ScreenContinuity", ["iPhone 镜像"]),
         ]
         var windows: [CGWindowID: WindowInfo] = [:]
         var apps: [AppInfo] = []
         var images: [CGWindowID: CGImage] = [:]
         var next: CGWindowID = 100
-        let palette: [NSColor] = [.systemBlue, .systemOrange, .systemGreen, .systemPurple, .systemTeal, .systemPink]
+        let palette: [NSColor] = [.systemBlue, .systemOrange, .systemGreen, .systemPurple, .systemTeal, .systemPink, .systemIndigo]
         for (index, spec) in specs.enumerated() {
             var ids: [CGWindowID] = []
             for (w, title) in spec.titles.enumerated() {
                 let id = next
                 next += 1
-                let size = [CGSize(width: 1440, height: 900), CGSize(width: 1100, height: 800), CGSize(width: 900, height: 1000)][(index + w) % 3]
+                let isPortraitPhone = spec.bundleID == "com.apple.ScreenContinuity"
+                let size = isPortraitPhone
+                    ? CGSize(width: 326, height: 718)
+                    : [CGSize(width: 1440, height: 900), CGSize(width: 1100, height: 800), CGSize(width: 900, height: 1000)][(index + w) % 3]
                 var info = WindowInfo(id: id, pid: pid, title: title, frame: CGRect(x: 80 + CGFloat(w) * 40, y: 80 + CGFloat(w) * 30, width: size.width, height: size.height))
                 if index == 0, w == 3 { info.isMinimized = true }
                 if index == 1, w == 1 { info.isOnCurrentSpace = false }
                 windows[id] = info
                 ids.append(id)
-                images[id] = fakeWindowImage(size: size, color: palette[index % palette.count], title: title)
+                images[id] = isPortraitPhone
+                    ? fakePhoneImage(size: size).map { ThumbnailLayout.trimTransparentEdges($0) }
+                    : fakeWindowImage(size: size, color: palette[index % palette.count], title: title)
             }
             apps.append(AppInfo(pid: pid, bundleID: spec.bundleID, name: spec.name, windowIDs: ids))
         }
@@ -388,6 +396,35 @@ enum DevTools {
         NSGraphicsContext.current = gc
         NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white])
             .draw(at: NSPoint(x: 70, y: h - 20))
+        NSGraphicsContext.restoreGraphicsState()
+        return ctx.makeImage()
+    }
+
+    /// 模拟 iPhone 镜像窗口（含顶部悬停标题栏透明留白与圆角机身），用于验证透明边裁切与竖屏比例适配。
+    private static func fakePhoneImage(size: CGSize) -> CGImage? {
+        let w = Int(size.width)
+        let h = Int(size.height)
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
+        let topPad: CGFloat = 44
+        let sidePad: CGFloat = 10
+        let body = CGRect(x: sidePad, y: 10, width: CGFloat(w) - sidePad * 2, height: CGFloat(h) - topPad - 10)
+        let gc = NSGraphicsContext(cgContext: ctx, flipped: false)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = gc
+        NSColor.white.setFill()
+        NSBezierPath(roundedRect: body, xRadius: 42, yRadius: 42).fill()
+        // 灵动岛
+        NSColor.black.setFill()
+        let island = CGRect(x: body.midX - 46, y: body.maxY - 38, width: 92, height: 24)
+        NSBezierPath(roundedRect: island, xRadius: 12, yRadius: 12).fill()
+        // 模拟内容行
+        NSColor(white: 0.88, alpha: 1).setFill()
+        for i in 0..<9 {
+            let rowY = body.maxY - 86 - CGFloat(i) * 58
+            if rowY < body.minY + 30 { break }
+            NSBezierPath(roundedRect: CGRect(x: body.minX + 20, y: rowY, width: body.width - 40, height: 42), xRadius: 10, yRadius: 10).fill()
+        }
         NSGraphicsContext.restoreGraphicsState()
         return ctx.makeImage()
     }

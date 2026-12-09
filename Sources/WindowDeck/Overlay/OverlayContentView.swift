@@ -479,14 +479,18 @@ final class OverlayContentView: NSView {
         var model = Model()
         let apps = deckApps()
         let band = TitleRenderer.bandHeight(for: settings.titleStyle)
-        let items = apps.map { DeckItem(appID: $0.pid, windowIDs: windows(of: $0).map(\.id)) }
+        let items = apps.map { app -> DeckItem in
+            let list = windows(of: app)
+            return DeckItem(appID: app.pid, windowIDs: list.map(\.id), frontWindowSize: list.first?.frame.size)
+        }
         let result = DeckLayout.compute(DeckLayoutInput(
             decks: items,
             bounds: bounds,
             titleBandHeight: band,
             contentPeek: CGFloat(settings.deck.contentPeek),
             maxStackDepth: settings.deck.maxStackDepth,
-            headerHeight: 34
+            headerHeight: 34,
+            adaptiveCardAspect: settings.deck.aspectMode == .adaptiveCard
         ))
         model.contentHeight = result.needsScrolling ? result.contentSize.height : bounds.height
         for (app, deck) in zip(apps, result.decks) {
@@ -752,19 +756,24 @@ final class OverlayContentView: NSView {
     private func applyCards(animation: Animation) {
         var seen = Set<CGWindowID>()
         var moves: [(CardView, CGRect, CGFloat)] = []
+        let cardAspectMode: DeckAspectMode = context.mode == .deck ? settings.deck.aspectMode : .smartFit
         for spec in model.cards {
             seen.insert(spec.window.id)
             let targetAlpha: CGFloat = spec.isOverflow ? 0 : 1
             if let card = cards[spec.window.id] {
-                card.update(window: spec.window, app: spec.app, title: spec.title, style: spec.style, settings: settings)
+                card.thumbnailAspectMode = cardAspectMode
                 card.deckDepth = spec.depth
                 card.isOverflow = spec.isOverflow
+                card.isExpanded = expandedPID == spec.app.pid
+                card.update(window: spec.window, app: spec.app, title: spec.title, style: spec.style, settings: settings)
                 moves.append((card, spec.frame, targetAlpha))
                 continue
             }
             let card = CardView(window: spec.window, app: spec.app, title: spec.title, style: spec.style, settings: settings)
+            card.thumbnailAspectMode = cardAspectMode
             card.deckDepth = spec.depth
             card.isOverflow = spec.isOverflow
+            card.isExpanded = expandedPID == spec.app.pid
             if spec.style != .row {
                 card.setThumbnail(thumbnails.cached(spec.window.id), animated: false)
             }
@@ -1070,6 +1079,7 @@ final class OverlayContentView: NSView {
             backdrop.animator().alphaValue = 1
             for id in ids {
                 guard let card = self.cards[id], let frame = result.frames[id] else { continue }
+                card.isExpanded = true
                 card.animator().frame = frame
                 card.animator().alphaValue = 1
                 card.layoutSubtreeIfNeeded()
@@ -1088,6 +1098,7 @@ final class OverlayContentView: NSView {
         animate(animated ? .transition : .none, {
             for spec in specs {
                 guard let card = self.cards[spec.window.id] else { continue }
+                card.isExpanded = false
                 card.animator().frame = spec.frame
                 card.animator().alphaValue = spec.isOverflow ? 0 : 1
                 card.layoutSubtreeIfNeeded()

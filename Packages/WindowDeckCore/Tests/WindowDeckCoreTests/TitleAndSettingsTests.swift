@@ -223,6 +223,21 @@ struct AppSettingsTests {
         #expect(decoded.appearance.overlayTheme == .dark)
     }
 
+    @Test func deckAspectModeDefaultsToSmartFitAndRoundTrips() throws {
+        let old = try SettingsCodec.decode(Data(#"{"deck": {"contentPeek": 24}}"#.utf8))
+        #expect(old.deck.aspectMode == .smartFit)
+        #expect(old.deck.contentPeek == 24)
+        let unknown = try SettingsCodec.decode(Data(#"{"deck": {"aspectMode": "stretch"}}"#.utf8))
+        #expect(unknown.deck.aspectMode == .smartFit)
+
+        for mode in DeckAspectMode.allCases {
+            var settings = AppSettings()
+            settings.deck.aspectMode = mode
+            let decoded = try SettingsCodec.decode(SettingsCodec.encode(settings))
+            #expect(decoded.deck.aspectMode == mode)
+        }
+    }
+
     @Test func sensitivityMapsToThreshold() {
         var g = GestureSettings()
         g.sensitivity = 0

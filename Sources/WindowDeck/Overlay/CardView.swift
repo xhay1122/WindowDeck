@@ -16,20 +16,47 @@ enum CardAction: Sendable {
     case hint(String)
 }
 
-/// 缩略图：按顶部对齐裁剪填满预览区域，露出窗口顶部（通常是窗口自己的标题栏和开头内容）。
+/// 缩略图：按比例策略支持顶部对齐裁切填满，或对竖屏 / 异形窗口自动居中完整显示。
 final class ThumbnailView: NSView {
+    private struct LayoutKey: Equatable {
+        let width: Int
+        let height: Int
+        let aspectMode: DeckAspectMode
+        let isBackCard: Bool
+    }
+
     private var image: CGImage?
-    private var croppedForAspect: CGFloat = 0
+    private var lastLayoutKey: LayoutKey?
+    private let imageLayer = CALayer()
     private let iconLayer = CALayer()
+
+    var aspectMode: DeckAspectMode = .smartFit {
+        didSet {
+            if aspectMode != oldValue {
+                lastLayoutKey = nil
+                needsLayout = true
+            }
+        }
+    }
+
+    var isBackCard = false {
+        didSet {
+            if isBackCard != oldValue {
+                lastLayoutKey = nil
+                needsLayout = true
+            }
+        }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = true
-        layer?.contentsGravity = .resizeAspectFill
-        // 截图通常大于卡片显示尺寸，三线性过滤缩小时文字更清晰、不发虚。
-        layer?.minificationFilter = .trilinear
         layer?.backgroundColor = resolvedCGColor(OverlayColors.thumbnailPlaceholder)
+        // 截图通常大于卡片显示尺寸，三线性过滤缩小时文字更清晰、不发虚。
+        imageLayer.minificationFilter = .trilinear
+        imageLayer.contentsGravity = .resizeAspectFill
+        layer?.addSublayer(imageLayer)
         iconLayer.contentsGravity = .resizeAspect
         layer?.addSublayer(iconLayer)
     }
@@ -37,6 +64,9 @@ final class ThumbnailView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         layer?.backgroundColor = resolvedCGColor(OverlayColors.thumbnailPlaceholder)
+        if imageLayer.shadowOpacity > 0 {
+            imageLayer.shadowOpacity = effectiveAppearance.isDark ? 0.45 : 0.22
+        }
     }
 
     @available(*, unavailable)
@@ -54,17 +84,20 @@ final class ThumbnailView: NSView {
     var hasImage: Bool { image != nil }
 
     func set(image: CGImage?, icon: NSImage?, animated: Bool) {
-        if animated, layer?.contents != nil {
+        if animated, imageLayer.contents != nil {
             let fade = CATransition()
             fade.type = .fade
             fade.duration = 0.18
-            layer?.add(fade, forKey: "contents")
+            imageLayer.add(fade, forKey: "contents")
         }
         self.image = image
-        croppedForAspect = 0
+        lastLayoutKey = nil
         iconLayer.contents = image == nil ? icon : nil
         iconLayer.isHidden = image != nil
-        if image == nil { layer?.contents = nil }
+        if image == nil {
+            imageLayer.contents = nil
+            imageLayer.shadowOpacity = 0
+        }
         needsLayout = true
     }
 
@@ -73,14 +106,41 @@ final class ThumbnailView: NSView {
         let side = min(min(bounds.width, bounds.height) * 0.45, 72)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         iconLayer.frame = CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
-        CATransaction.commit()
 
         guard let image, bounds.width > 1, bounds.height > 1 else { return }
-        let aspect = bounds.width / bounds.height
-        guard abs(aspect - croppedForAspect) > 0.01 else { return }
-        croppedForAspect = aspect
-        layer?.contents = Self.crop(image, toAspect: aspect)
+        let key = LayoutKey(
+            width: Int(bounds.width.rounded()),
+            height: Int(bounds.height.rounded()),
+            aspectMode: aspectMode,
+            isBackCard: isBackCard
+        )
+        guard key != lastLayoutKey else { return }
+        lastLayoutKey = key
+
+        let imageSize = CGSize(width: image.width, height: image.height)
+        let mode = ThumbnailLayout.fitMode(
+            imageSize: imageSize,
+            containerSize: bounds.size,
+            aspectMode: aspectMode,
+            isBackCard: isBackCard
+        )
+        switch mode {
+        case .fillTop:
+            imageLayer.frame = bounds
+            imageLayer.contentsGravity = .resizeAspectFill
+            imageLayer.contents = Self.crop(image, toAspect: bounds.width / bounds.height)
+            imageLayer.shadowOpacity = 0
+        case .fitCenter:
+            imageLayer.frame = ThumbnailLayout.fitRect(imageSize: imageSize, in: bounds)
+            imageLayer.contentsGravity = .resizeAspect
+            imageLayer.contents = image
+            imageLayer.shadowColor = NSColor.black.cgColor
+            imageLayer.shadowOpacity = effectiveAppearance.isDark ? 0.45 : 0.22
+            imageLayer.shadowRadius = 8
+            imageLayer.shadowOffset = CGSize(width: 0, height: 2)
+        }
     }
 
     static func crop(_ image: CGImage, toAspect aspect: CGFloat) -> CGImage {
@@ -149,8 +209,18 @@ final class CardView: NSView {
 
     var onAction: ((CardAction) -> Void)?
     /// 布局层（Deck 中的 depth）等附加信息由覆盖层维护。
-    var deckDepth = 0
+    var deckDepth = 0 {
+        didSet { updateThumbnailMode() }
+    }
     var isOverflow = false
+    /// 悬停展开后按完整卡片展示（不再视为后层堆叠卡）。
+    var isExpanded = false {
+        didSet { updateThumbnailMode() }
+    }
+    /// 缩略图比例策略（Deck 跟随设置，Exposé 固定为 smartFit）。
+    var thumbnailAspectMode: DeckAspectMode = .smartFit {
+        didSet { updateThumbnailMode() }
+    }
 
     private let thumbnail = ThumbnailView()
     private let band = NSView()
@@ -252,8 +322,14 @@ final class CardView: NSView {
 
         // 隐藏应用的窗口半透明显示。
         thumbnail.alphaValue = app.isHidden ? 0.55 : 1
+        updateThumbnailMode()
         needsLayout = true
         updateState()
+    }
+
+    private func updateThumbnailMode() {
+        thumbnail.aspectMode = thumbnailAspectMode
+        thumbnail.isBackCard = deckDepth > 0 && !isExpanded
     }
 
     func setThumbnail(_ image: CGImage?, animated: Bool) {

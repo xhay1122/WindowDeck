@@ -103,6 +103,16 @@ public struct HotkeySettings: Codable, Sendable, Equatable {
     }
 }
 
+/// 牌堆中竖屏 / 异形窗口的缩略图与卡片比例适配方式。
+public enum DeckAspectMode: String, Codable, Sendable, CaseIterable {
+    /// 保持卡片外框统一，比例悬殊的窗口在卡片内居中完整显示（不裁切）。
+    case smartFit
+    /// 按窗口真实比例调整卡片宽高（竖屏 / 窄窗向上借用单元格富余空间，行底线对齐）。
+    case adaptiveCard
+    /// 保持卡片外框统一，所有窗口始终从顶部裁切填满卡片。
+    case fillTop
+}
+
 public struct DeckSettings: Codable, Sendable, Equatable {
     public static let contentPeekRange: ClosedRange<Double> = 0...120
     public static let maxStackDepthRange: ClosedRange<Int> = 1...8
@@ -113,6 +123,8 @@ public struct DeckSettings: Codable, Sendable, Equatable {
     public var showAppsWithoutWindows: Bool = false
     /// 悬停牌堆后展开。
     public var expandOnHover: Bool = true
+    /// 竖屏与异形窗口的展示方式。
+    public var aspectMode: DeckAspectMode = .smartFit
 
     public init() {}
 
@@ -123,6 +135,7 @@ public struct DeckSettings: Codable, Sendable, Equatable {
         maxStackDepth = min(max(c.value(.maxStackDepth, default: d.maxStackDepth), Self.maxStackDepthRange.lowerBound), Self.maxStackDepthRange.upperBound)
         showAppsWithoutWindows = c.value(.showAppsWithoutWindows, default: d.showAppsWithoutWindows)
         expandOnHover = c.value(.expandOnHover, default: d.expandOnHover)
+        aspectMode = c.value(.aspectMode, default: d.aspectMode)
     }
 }
 
