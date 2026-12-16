@@ -40,6 +40,8 @@ final class OverlayController: OverlayContentDelegate {
         case dismissing
     }
 
+    var onDismiss: (() -> Void)?
+
     private var state: State = .hidden
     private var pending: (OverlayMode, TriggerSource)?
     private var panels: [(panel: OverlayPanel, content: OverlayContentView)] = []
@@ -47,18 +49,30 @@ final class OverlayController: OverlayContentDelegate {
     private var exposePID: pid_t?
     /// Exposé 目标是浏览器时显示标签页（每次打开时重置为设置中的默认值，按 T 切换）。
     private var showsBrowserTabs = true
+    /// 牌堆视图中每块屏幕当前激活的桌面筛选状态（每次打开重置为设置中的默认范围）。
+    private var spaceFilterByScreen: [ObjectIdentifier: DeckSpaceFilter] = [:]
+    private var lastWallpaperSpaceIDs: Set<UInt64> = []
+    private var deferredThumbnailWorkItem: DispatchWorkItem?
 
     private let catalog: WindowCatalog
     private let thumbnails: ThumbnailService
     private let tabPreviews: BrowserTabPreviewService
+    private let wallpapers: WallpaperService
     private let settingsStore: SettingsStore
     private let browserTabs = BrowserTabService()
     private let browserFavicons = BrowserFaviconService()
 
-    init(catalog: WindowCatalog, thumbnails: ThumbnailService, tabPreviews: BrowserTabPreviewService, settingsStore: SettingsStore) {
+    init(
+        catalog: WindowCatalog,
+        thumbnails: ThumbnailService,
+        tabPreviews: BrowserTabPreviewService,
+        wallpapers: WallpaperService,
+        settingsStore: SettingsStore
+    ) {
         self.catalog = catalog
         self.thumbnails = thumbnails
         self.tabPreviews = tabPreviews
+        self.wallpapers = wallpapers
         self.settingsStore = settingsStore
         browserTabs.onChange = { [weak self] pid in
             guard let self, self.exposePID == pid, self.isShowingBrowserTabs else { return }
@@ -78,6 +92,11 @@ final class OverlayController: OverlayContentDelegate {
     }
 
     private var settings: AppSettings { settingsStore.settings }
+
+    private var defaultDeckSpaceFilter: DeckSpaceFilter {
+        guard settings.showWindowsFromOtherSpaces else { return .currentSpace }
+        return settings.deck.defaultSpaceScope == .allSpaces ? .allSpaces : .currentSpace
+    }
 
     var isVisible: Bool { state != .hidden }
 
@@ -119,6 +138,7 @@ final class OverlayController: OverlayContentDelegate {
         exposePID = front
         self.mode = mode
         showsBrowserTabs = settings.expose.showBrowserTabs
+        spaceFilterByScreen.removeAll()
         refreshBrowserTabsIfNeeded()
 
         let snapshot = catalog.snapshot()
@@ -129,7 +149,7 @@ final class OverlayController: OverlayContentDelegate {
         var keyContent: OverlayContentView?
         for (screen, context) in contexts {
             let panel = OverlayPanel(screen: screen, theme: settings.appearance.overlayTheme)
-            let content = OverlayContentView(screen: screen, context: context, thumbnails: thumbnails, tabPreviews: tabPreviews)
+            let content = OverlayContentView(screen: screen, context: context, thumbnails: thumbnails, tabPreviews: tabPreviews, wallpapers: wallpapers)
             content.delegate = self
             panel.contentView = content
             panels.append((panel, content))
@@ -144,11 +164,28 @@ final class OverlayController: OverlayContentDelegate {
             panel.makeFirstResponder(keyContent)
         }
         state = .presenting(mode)
-        Log.overlay.info("present \(mode == .deck ? "deck" : "expose", privacy: .public), \(snapshot.windows.count) windows")
+        Log.overlay.info("present \(mode == .deck ? "deck" : "expose", privacy: .public), \(snapshot.windows.count) windows, \(snapshot.spaces.count) spaces")
 
-        // 先用缓存渲染，同时按"可见卡片优先"刷新缩略图。
+        // 刷新桌面壁纸（无需屏幕录制也能读取壁纸文件）与窗口缩略图。
+        lastWallpaperSpaceIDs = Set(snapshot.spaces.map(\.id))
+        if mode == .deck, settings.deck.showSpacesBar {
+            wallpapers.refresh(
+                spaces: snapshot.spaces,
+                screens: contexts.map(\.0),
+                thumbnails: thumbnails,
+                capturePerSpace: settings.showThumbnails
+            )
+        }
+        // 先用缓存渲染，同时通过单一有界队列按"可见卡片优先、顶部其他桌面长缓存"补刷缩略图。
         if settings.showThumbnails {
-            thumbnails.refresh(panels.flatMap { $0.content.visibleWindows })
+            deferredThumbnailWorkItem?.cancel()
+            deferredThumbnailWorkItem = nil
+            thumbnails.refresh(
+                panels.flatMap { $0.content.visibleWindows },
+                extraIDs: panels.flatMap { $0.content.spacePreviewWindowIDs },
+                visibleMaxAge: 4,
+                extraMaxAge: 30
+            )
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { [weak self] in
             MainActor.assumeIsolated {
@@ -225,11 +262,27 @@ final class OverlayController: OverlayContentDelegate {
         }
         return screens.map { screen in
             let isPrimary = screen == mouseScreen || screens.count == 1
+            let screenSpaces = snapshot.spaces(forDisplayUUID: screen.displayUUID)
+            let activeFilter: DeckSpaceFilter = {
+                guard let stored = spaceFilterByScreen[ObjectIdentifier(screen)] else {
+                    return defaultDeckSpaceFilter
+                }
+                switch stored {
+                case .currentSpace:
+                    return .currentSpace
+                case .allSpaces:
+                    return settings.showWindowsFromOtherSpaces ? .allSpaces : .currentSpace
+                case let .space(id):
+                    return screenSpaces.contains(where: { $0.id == id }) ? .space(id) : defaultDeckSpaceFilter
+                }
+            }()
             return (screen, OverlayContext(
                 mode: mode,
                 snapshot: snapshot,
                 settings: settings,
                 windowIDs: assignment[ObjectIdentifier(screen)] ?? [],
+                spaces: screenSpaces,
+                activeSpaceFilter: activeFilter,
                 exposePID: exposePID,
                 includeAppsWithoutWindows: isPrimary,
                 browserTabsAvailable: tabsAvailable,
@@ -240,7 +293,11 @@ final class OverlayController: OverlayContentDelegate {
         }
     }
 
-    private func refreshContents(animation: OverlayContentView.Animation = .transition) {
+    private func refreshContents(
+        animation: OverlayContentView.Animation = .transition,
+        isLiveUpdate: Bool = false,
+        isSpaceSwitch: Bool = false
+    ) {
         guard !panels.isEmpty else { return }
         let snapshot = catalog.snapshot()
         let contexts = makeContexts(mode: mode, snapshot: snapshot)
@@ -248,8 +305,45 @@ final class OverlayController: OverlayContentDelegate {
             guard let context = contexts.first(where: { $0.0 == content.screen })?.1 else { continue }
             content.update(context: context, animation: animation)
         }
-        if settings.showThumbnails {
-            thumbnails.refresh(panels.flatMap { $0.content.visibleWindows })
+
+        let currentSpaceIDSet = Set(snapshot.spaces.map(\.id))
+        if mode == .deck, settings.deck.showSpacesBar, (!isLiveUpdate || currentSpaceIDSet != lastWallpaperSpaceIDs) {
+            lastWallpaperSpaceIDs = currentSpaceIDSet
+            wallpapers.refresh(
+                spaces: snapshot.spaces,
+                screens: contexts.map(\.0),
+                thumbnails: thumbnails,
+                capturePerSpace: settings.showThumbnails
+            )
+        }
+
+        guard settings.showThumbnails else { return }
+        if isLiveUpdate {
+            // 覆盖层打开期间（尤其左右滑动切桌面时）绝不重截已有缓存的窗口，仅在切换稳定后补截缺失缩略图。
+            deferredThumbnailWorkItem?.cancel()
+            let delay: TimeInterval = (isSpaceSwitch || catalog.isInSpaceTransition) ? 0.38 : 0.05
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.isVisible, self.settings.showThumbnails else { return }
+                    self.deferredThumbnailWorkItem = nil
+                    self.thumbnails.refresh(
+                        self.panels.flatMap { $0.content.visibleWindows },
+                        extraIDs: self.panels.flatMap { $0.content.spacePreviewWindowIDs },
+                        missingOnly: true
+                    )
+                }
+            }
+            deferredThumbnailWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        } else {
+            deferredThumbnailWorkItem?.cancel()
+            deferredThumbnailWorkItem = nil
+            thumbnails.refresh(
+                panels.flatMap { $0.content.visibleWindows },
+                extraIDs: panels.flatMap { $0.content.spacePreviewWindowIDs },
+                visibleMaxAge: 4,
+                extraMaxAge: 30
+            )
         }
     }
 
@@ -261,15 +355,25 @@ final class OverlayController: OverlayContentDelegate {
     }
 
     /// 窗口目录或配置变化时调用。
-    func catalogDidChange() {
+    func catalogDidChange(reason: WindowCatalog.ChangeReason = .regular) {
         switch state {
-        case .visible, .presenting: refreshContents()
+        case .visible, .presenting:
+            let isSpaceSwitch = reason == .spaceSwitch
+            refreshContents(
+                animation: isSpaceSwitch ? .spaceSwitch : .transition,
+                isLiveUpdate: true,
+                isSpaceSwitch: isSpaceSwitch
+            )
         default: break
         }
     }
 
     func thumbnailUpdated(_ id: CGWindowID, image: CGImage) {
         for (_, content) in panels { content.updateThumbnail(id, image: image) }
+    }
+
+    func wallpapersDidChange() {
+        for (_, content) in panels { content.updateWallpapers() }
     }
 
     func tabPreviewUpdated(_ key: BrowserTabPreviewKey) {
@@ -288,6 +392,8 @@ final class OverlayController: OverlayContentDelegate {
         case .visible, .presenting: break
         default: return
         }
+        deferredThumbnailWorkItem?.cancel()
+        deferredThumbnailWorkItem = nil
         state = .dismissing
         if let window {
             catalog.perform(.focus(precise: settings.preciseFocus), on: window)
@@ -298,11 +404,15 @@ final class OverlayController: OverlayContentDelegate {
             guard remaining <= 0, let self else { return }
             for (panel, _) in self.panels { panel.orderOut(nil) }
             self.panels.removeAll()
+            self.spaceFilterByScreen.removeAll()
+            self.lastWallpaperSpaceIDs.removeAll()
             self.state = .hidden
+            self.onDismiss?()
             self.processPending()
         }
         if panels.isEmpty {
             state = .hidden
+            onDismiss?()
             return
         }
         for (_, content) in panels {
@@ -378,7 +488,9 @@ final class OverlayController: OverlayContentDelegate {
 
     func overlaySwitchExposeApp(forward: Bool) {
         let snapshot = catalog.snapshot()
-        let candidates = snapshot.apps.filter { !$0.windowIDs.isEmpty }.map(\.pid)
+        let candidates = snapshot.apps.filter { app in
+            snapshot.windows(of: app).contains { settings.showWindowsFromOtherSpaces || $0.isOnCurrentSpace }
+        }.map(\.pid)
         guard !candidates.isEmpty else { return }
         let index = exposePID.flatMap { candidates.firstIndex(of: $0) }
         let next: Int
@@ -457,6 +569,75 @@ final class OverlayController: OverlayContentDelegate {
         case .failed, .loading, .loaded:
             browserTabs.refresh(pid: pid)
         }
+    }
+
+    func overlaySetSpaceFilter(_ filter: DeckSpaceFilter, on screen: NSScreen) {
+        spaceFilterByScreen[ObjectIdentifier(screen)] = filter
+        refreshContents(animation: .spaceSwitch, isLiveUpdate: true)
+    }
+
+    func overlaySwitchSpace(_ space: SpaceInfo, on screen: NSScreen) {
+        let snapshot = catalog.snapshot()
+        let displaySpaces = snapshot.spaces(forDisplayUUID: screen.displayUUID)
+        if space.isCurrent || SkyLight.currentSpaceIDs().contains(space.id) {
+            dismiss(focusing: nil)
+            return
+        }
+
+        // 取目标桌面上最前方的非最小化窗口用于无损直达跳转（不打乱该桌面窗口顺序）。
+        let frontWindow = (space.fullscreenWindowIDs + space.windowIDs)
+            .compactMap { snapshot.windows[$0] }
+            .first { !$0.isMinimized }
+
+        let request = SpaceSwitcher.Request(
+            target: space,
+            displaySpaces: displaySpaces,
+            screen: screen,
+            frontWindow: frontWindow,
+            preciseFocus: settings.preciseFocus
+        )
+
+        // 先迅速隐去覆盖层面板再触发桌面切换，避免全屏覆盖层漂浮在桌面切换动画之上。
+        dismissImmediatelyForSpaceSwitch()
+        SpaceSwitcher.switchTo(request) { [weak self] window in
+            guard let self else { return }
+            self.catalog.perform(.focus(precise: self.settings.preciseFocus), on: window)
+        }
+    }
+
+    func overlayCreateSpace(on screen: NSScreen) {
+        dismissImmediatelyForSpaceSwitch()
+        SpaceSwitcher.createDesktop(on: screen) { [weak self] created in
+            guard let self else { return }
+            self.catalog.refreshAll()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.state == .hidden else { return }
+                    self.present(.deck)
+                    if !created {
+                        let targetContent = self.panels.first(where: { $0.content.screen == screen })?.content
+                            ?? self.panels.first?.content
+                        targetContent?.showToast(String(localized: "未能新建桌面：可能已达系统上限或调度中心未响应"))
+                    }
+                }
+            }
+        }
+    }
+
+    private func dismissImmediatelyForSpaceSwitch() {
+        switch state {
+        case .visible, .presenting: break
+        default: return
+        }
+        deferredThumbnailWorkItem?.cancel()
+        deferredThumbnailWorkItem = nil
+        for (panel, _) in panels { panel.orderOut(nil) }
+        panels.removeAll()
+        spaceFilterByScreen.removeAll()
+        lastWallpaperSpaceIDs.removeAll()
+        state = .hidden
+        onDismiss?()
+        processPending()
     }
 }
 

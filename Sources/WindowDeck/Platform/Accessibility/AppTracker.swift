@@ -251,6 +251,11 @@ final class AppTracker: @unchecked Sendable {
             infos.append(info)
             observe(window: element, id: id)
         }
+        // 切桌面后原本在当前桌面的窗口会暂时离开 kAXWindowsAttribute；
+        // 先转存到 remoteElements 并通过 readWindow 校验存活：已关闭窗口立即淘汰，留在其他桌面的窗口免去重新暴力扫描远程 AX 令牌。
+        for (id, element) in windowElements where current[id] == nil && remoteElements[id] == nil {
+            remoteElements[id] = element
+        }
         for (id, element) in remoteElements {
             if current[id] != nil {
                 remoteElements[id] = nil

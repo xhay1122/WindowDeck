@@ -1,6 +1,24 @@
 import AppKit
 import WindowDeckCore
 
+/// 按 PID 缓存运行中应用的图标，避免每次重建标题行或卡片时在主线程同步触发 IconServices IPC。
+@MainActor
+final class AppIconCache {
+    static let shared = AppIconCache()
+    private var cache: [pid_t: NSImage] = [:]
+
+    func icon(for pid: pid_t) -> NSImage? {
+        if let cached = cache[pid] { return cached }
+        guard let icon = NSRunningApplication(processIdentifier: pid)?.icon else { return nil }
+        cache[pid] = icon
+        return icon
+    }
+
+    func remove(pid: pid_t) {
+        cache[pid] = nil
+    }
+}
+
 /// 一个小号的图标按钮（用 SF Symbol）。
 final class IconButton: NSView {
     var onPress: (() -> Void)?
@@ -72,6 +90,8 @@ final class AppHeaderView: NSView {
     private let quitButton = IconButton(symbol: "power", tooltip: String(localized: "退出应用"))
     private var quitArmedUntil: Date?
     private var alignment: NSTextAlignment = .center
+    private var lastName: String?
+    private var lastWindowCount: Int?
 
     var isHovered = false {
         didSet {
@@ -86,7 +106,7 @@ final class AppHeaderView: NSView {
         super.init(frame: .zero)
         self.alignment = alignment
         iconView.imageScaling = .scaleProportionallyUpOrDown
-        iconView.image = NSRunningApplication(processIdentifier: app.pid)?.icon
+        iconView.image = AppIconCache.shared.icon(for: app.pid)
         label.textColor = OverlayColors.text()
         label.lineBreakMode = .byTruncatingTail
         label.shadow = OverlayColors.shadow(for: self)
@@ -117,6 +137,11 @@ final class AppHeaderView: NSView {
     }
 
     func update(app: AppInfo, windowCount: Int) {
+        if lastName == app.name && lastWindowCount == windowCount {
+            return
+        }
+        lastName = app.name
+        lastWindowCount = windowCount
         let name = NSAttributedString(string: app.name, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: OverlayColors.text()])
         let s = NSMutableAttributedString(attributedString: name)
         if windowCount > 1 {

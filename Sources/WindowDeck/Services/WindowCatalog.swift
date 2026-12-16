@@ -30,7 +30,12 @@ final class WindowCatalog {
         "com.apple.screencaptureui",
     ]
 
-    var onChange: (() -> Void)?
+    enum ChangeReason {
+        case regular
+        case spaceSwitch
+    }
+
+    var onChange: ((ChangeReason) -> Void)?
     /// 窗口失去焦点（用于缩略图预热）。
     var onWindowLostFocus: ((WindowInfo) -> Void)?
     /// 前台应用窗口标题变化（用于浏览器切标签页时缓存预览图），参数为变化后的窗口与 bundleID。
@@ -45,9 +50,15 @@ final class WindowCatalog {
     private var globallyFocusedWindow: CGWindowID?
     private var notificationTokens: [NSObjectProtocol] = []
     private var distributedTokens: [NSObjectProtocol] = []
-    private var changeScheduled = false
-    private var scanScheduled = false
+    private var changeWorkItem: DispatchWorkItem?
+    private var pendingChangeReason: ChangeReason = .regular
+    private var spaceRefreshWorkItem: DispatchWorkItem?
+    private var otherSpaceScanWorkItem: DispatchWorkItem?
+    private var spaceTransitionUntil: Date = .distantPast
     private var isStarted = false
+
+    /// 正在经历系统桌面切换动画及短暂稳定期（供悬浮球与缩略图预热避开切换峰值）。
+    var isInSpaceTransition: Bool { Date() < spaceTransitionUntil }
 
     private let settingsStore: SettingsStore
     private let capabilities: CapabilityRegistry
@@ -99,7 +110,7 @@ final class WindowCatalog {
             self.scheduleChange()
         }
         on(NSWorkspace.activeSpaceDidChangeNotification) { [weak self] _ in
-            self?.refreshAll()
+            self?.handleActiveSpaceDidChange()
         }
         on(NSWorkspace.didWakeNotification) { [weak self] _ in
             self?.refreshAll()
@@ -131,6 +142,13 @@ final class WindowCatalog {
     }
 
     func stop() {
+        changeWorkItem?.cancel()
+        changeWorkItem = nil
+        pendingChangeReason = .regular
+        spaceRefreshWorkItem?.cancel()
+        spaceRefreshWorkItem = nil
+        otherSpaceScanWorkItem?.cancel()
+        otherSpaceScanWorkItem = nil
         for token in notificationTokens {
             NSWorkspace.shared.notificationCenter.removeObserver(token)
         }
@@ -162,6 +180,49 @@ final class WindowCatalog {
         reconcileStaleRecords()
         for record in records.values { record.tracker.scheduleRefresh(after: 0.05) }
         scheduleOtherSpaceScan()
+    }
+
+    /// 切换桌面时 SkyLight.currentSpaceIDs() 已立即更新，目录中也保留了其他桌面窗口：
+    /// 先以 45ms 短窗口合并紧随其后的激活/焦点通知，一次性快速通知 UI；
+    /// 耗时的 AX 补刷与远程扫描则安静延后到切换动画结束后再做，且无变化时不触发重绘。
+    private func handleActiveSpaceDidChange() {
+        spaceTransitionUntil = Date().addingTimeInterval(0.42)
+        spaceRefreshWorkItem?.cancel()
+        otherSpaceScanWorkItem?.cancel()
+        otherSpaceScanWorkItem = nil
+
+        scheduleChange(delay: 0.045, reason: .spaceSwitch, resetPending: true)
+
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isStarted else { return }
+                self.spaceRefreshWorkItem = nil
+                self.refreshAfterSpaceSwitch()
+            }
+        }
+        spaceRefreshWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+    }
+
+    private func refreshAfterSpaceSwitch() {
+        reconcileStaleRecords()
+        // 仅刷新拥有实际窗口（或此前有窗口 / 当前前台）的应用，跳过近百个无窗口的常驻后台进程。
+        var relevantPIDs = Set<pid_t>()
+        if let frontmostPID { relevantPIDs.insert(frontmostPID) }
+        for (pid, record) in records where !record.windows.isEmpty {
+            relevantPIDs.insert(pid)
+        }
+        if let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+            for info in list {
+                guard (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                      let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else { continue }
+                relevantPIDs.insert(pid)
+            }
+        }
+        for pid in relevantPIDs {
+            records[pid]?.tracker.scheduleRefresh(after: 0.02)
+        }
+        scheduleOtherSpaceScan(delay: 1.2)
     }
 
     /// 清理已退出进程与 WindowServer 中已不存在的幽灵窗口（例如漏掉退出通知的脚本进程或已关闭的无响应窗口）。
@@ -364,7 +425,9 @@ final class WindowCatalog {
             for window in titleChanged {
                 onWindowTitleChanged?(window, record.bundleID)
             }
-            scheduleChange()
+            if dict != oldWindows || !titleChanged.isEmpty {
+                scheduleChange()
+            }
 
         case let .focused(pid, windowID):
             lastFocused[windowID] = Date()
@@ -394,31 +457,56 @@ final class WindowCatalog {
         }
     }
 
-    /// 16ms 内的多次变更合并为一次通知。
-    private func scheduleChange() {
-        guard !changeScheduled else { return }
-        changeScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak self] in
+    /// 常规 16ms 合并一次通知；切桌面时用 45ms 短合并窗口吸收紧随其后的激活/焦点变化，保证响应迅速且只重绘一次。
+    private func scheduleChange(delay: TimeInterval = 0.016, reason: ChangeReason = .regular, resetPending: Bool = false) {
+        if reason == .spaceSwitch {
+            pendingChangeReason = .spaceSwitch
+        }
+        if resetPending {
+            changeWorkItem?.cancel()
+            changeWorkItem = nil
+        }
+        guard changeWorkItem == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.changeScheduled = false
-                self.onChange?()
+                let firedReason = self.pendingChangeReason
+                self.pendingChangeReason = .regular
+                self.changeWorkItem = nil
+                self.onChange?(firedReason)
             }
         }
+        changeWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     // MARK: 其他 Space
 
-    private func scheduleOtherSpaceScan() {
-        guard capabilities.spaces, settings.showWindowsFromOtherSpaces, !scanScheduled else { return }
-        scanScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-            MainActor.assumeIsolated { self?.runOtherSpaceScan() }
+    /// 只要开启「显示其他桌面的窗口」或「顶部多桌面条」，就需要后台采集其他桌面的窗口，保证顶部缩略图、全屏标题与切换功能完整。
+    private var needsOtherSpaceTracking: Bool {
+        capabilities.spaces && (settings.showWindowsFromOtherSpaces || settings.deck.showSpacesBar)
+    }
+
+    private func scheduleOtherSpaceScan(delay: TimeInterval = 0.8) {
+        guard needsOtherSpaceTracking else { return }
+        let effectiveDelay = isInSpaceTransition ? max(delay, 1.4) : delay
+        otherSpaceScanWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.otherSpaceScanWorkItem = nil
+                self.runOtherSpaceScan()
+            }
         }
+        otherSpaceScanWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + effectiveDelay, execute: work)
     }
 
     private func runOtherSpaceScan() {
-        scanScheduled = false
+        guard !isInSpaceTransition else {
+            scheduleOtherSpaceScan(delay: 0.8)
+            return
+        }
         let known = Set(records.values.flatMap { $0.windows.keys })
         let tracked = Set(records.keys)
         scanner.scan(knownIDs: known, trackedPIDs: tracked) { [weak self] candidates in
@@ -427,8 +515,10 @@ final class WindowCatalog {
     }
 
     private func applyScan(_ candidates: [pid_t: [OtherSpaceScanner.Candidate]]) {
-        for pid in readOnlyOtherSpace.keys where candidates[pid] == nil {
+        var removedAny = false
+        for pid in Array(readOnlyOtherSpace.keys) where candidates[pid] == nil {
             readOnlyOtherSpace[pid] = nil
+            removedAny = true
         }
         for (pid, list) in candidates {
             guard Self.isProcessAlive(pid), let tracker = records[pid]?.tracker else { continue }
@@ -436,18 +526,34 @@ final class WindowCatalog {
             tracker.resolveRemoteWindows(Set(byID.keys), budget: 0.15) { [weak self] unresolved in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    // 无法解析到 AX 元素的窗口：有标题才只读展示，避免把辅助窗口当成用户窗口。
+                    // 无法解析到 AX 元素的窗口：有标题或属于全屏桌面才只读展示，避免把辅助窗口当成用户窗口。
                     var readOnly: [CGWindowID: WindowInfo] = [:]
+                    let appName = self.records[pid]?.name ?? ""
                     for id in unresolved {
-                        guard let c = byID[id], !c.title.isEmpty else { continue }
-                        readOnly[id] = WindowInfo(id: id, pid: pid, title: c.title, frame: c.frame, isOnCurrentSpace: false, capabilities: [])
+                        guard let c = byID[id], !c.title.isEmpty || c.isFullscreen else { continue }
+                        let title = c.title.isEmpty ? appName : c.title
+                        readOnly[id] = WindowInfo(
+                            id: id,
+                            pid: pid,
+                            title: title,
+                            frame: c.frame,
+                            isFullscreen: c.isFullscreen,
+                            isOnCurrentSpace: false,
+                            spaceIDs: c.spaceIDs,
+                            capabilities: []
+                        )
                     }
-                    self.readOnlyOtherSpace[pid] = readOnly.isEmpty ? nil : readOnly
-                    self.scheduleChange()
+                    let next: [CGWindowID: WindowInfo]? = readOnly.isEmpty ? nil : readOnly
+                    if self.readOnlyOtherSpace[pid] != next {
+                        self.readOnlyOtherSpace[pid] = next
+                        self.scheduleChange()
+                    }
                 }
             }
         }
-        scheduleChange()
+        if removedAny {
+            scheduleChange()
+        }
     }
 
     // MARK: 快照
@@ -462,7 +568,10 @@ final class WindowCatalog {
         return nil
     }
 
-    func snapshot() -> CatalogSnapshot {
+    /// 生成不可变窗口目录快照。
+    /// - Parameter includeSpaces: `false` 为轻量快速路径（供常驻悬浮球使用）：仅通过单次批量 SkyLight IPC 判定当前桌面归属，
+    ///   不遍历所有 Space 也不构造 `spaces` 列表，避免高频刷新时产生多次 WindowServer IPC。
+    func snapshot(includeSpaces: Bool = true) -> CatalogSnapshot {
         let s = settings
         // 屏幕上窗口的前后顺序（z-order）与层级。
         var zIndex: [CGWindowID: Int] = [:]
@@ -474,6 +583,52 @@ final class WindowCatalog {
                 layer[id] = (info[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
             }
         }
+
+        let managedDisplays: [SkyLight.ManagedDisplaySpaces]
+        var currentSpaceIDs = Set<UInt64>()
+        var currentSpaceWindowIDs = Set<CGWindowID>()
+        var fullscreenWindowIDs = Set<CGWindowID>()
+        var windowToSpaces: [CGWindowID: [UInt64]] = [:]
+        var rawWindowsBySpace: [UInt64: [CGWindowID]] = [:]
+
+        let keepOtherSpacesInSnapshot = needsOtherSpaceTracking
+        if includeSpaces {
+            // 读取所有显示器的桌面（Space）结构，并一次性按 Space 反查窗口归属与 z-order。
+            managedDisplays = capabilities.spaces ? SkyLight.managedDisplaySpaces() : []
+            for display in managedDisplays {
+                if let current = display.currentSpaceID {
+                    currentSpaceIDs.insert(current)
+                }
+                for space in display.spaces {
+                    for wid in space.fullscreenWindowIDs {
+                        fullscreenWindowIDs.insert(wid)
+                        if windowToSpaces[wid]?.contains(space.id) != true {
+                            windowToSpaces[wid, default: []].append(space.id)
+                        }
+                    }
+                    let visibleIDs = SkyLight.windowIDs(inSpace: space.id, includeMinimized: false)
+                    rawWindowsBySpace[space.id] = visibleIDs
+                    for wid in visibleIDs {
+                        if windowToSpaces[wid]?.contains(space.id) != true {
+                            windowToSpaces[wid, default: []].append(space.id)
+                        }
+                    }
+                    // 同时读取 0x7 以覆盖最小化与隐藏应用窗口的桌面归属，但不放入 rawWindowsBySpace 避免把不可见窗口画进壁纸缩略图。
+                    for wid in SkyLight.windowIDs(inSpace: space.id, includeMinimized: true) {
+                        if windowToSpaces[wid]?.contains(space.id) != true {
+                            windowToSpaces[wid, default: []].append(space.id)
+                        }
+                    }
+                }
+            }
+        } else {
+            managedDisplays = []
+            if capabilities.spaces {
+                currentSpaceIDs = SkyLight.currentSpaceIDs()
+                currentSpaceWindowIDs = SkyLight.windowIDs(inSpaces: currentSpaceIDs, includeMinimized: true)
+            }
+        }
+
         let farAway = Int.max / 2
 
         var apps: [AppInfo] = []
@@ -481,14 +636,33 @@ final class WindowCatalog {
         for record in records.values {
             if record.isHidden, !s.showHiddenApps { continue }
             var list = Array(record.windows.values)
-            if s.showWindowsFromOtherSpaces, let extra = readOnlyOtherSpace[record.pid] {
+            if includeSpaces, keepOtherSpacesInSnapshot, let extra = readOnlyOtherSpace[record.pid] {
                 list += extra.values.filter { record.windows[$0.id] == nil }
             }
-            list = list.filter { w in
-                if let l = layer[w.id], l != 0 { return false }
-                if w.isMinimized, !s.showMinimized { return false }
-                if !w.isOnCurrentSpace, !s.showWindowsFromOtherSpaces { return false }
-                return true
+            list = list.compactMap { raw -> WindowInfo? in
+                var w = raw
+                if let l = layer[w.id], l != 0 { return nil }
+                if includeSpaces {
+                    if let spaces = windowToSpaces[w.id], !spaces.isEmpty {
+                        w.spaceIDs = spaces
+                        if !currentSpaceIDs.isEmpty {
+                            w.isOnCurrentSpace = !Set(spaces).isDisjoint(with: currentSpaceIDs)
+                        }
+                    } else if capabilities.spaces, let spaces = SkyLight.spaceIDs(for: w.id), !spaces.isEmpty {
+                        w.spaceIDs = spaces
+                        if !currentSpaceIDs.isEmpty {
+                            w.isOnCurrentSpace = !Set(spaces).isDisjoint(with: currentSpaceIDs)
+                        }
+                    }
+                    if fullscreenWindowIDs.contains(w.id) {
+                        w.isFullscreen = true
+                    }
+                } else if !currentSpaceWindowIDs.isEmpty {
+                    w.isOnCurrentSpace = currentSpaceWindowIDs.contains(w.id) || zIndex[w.id] != nil
+                }
+                if w.isMinimized, !s.showMinimized { return nil }
+                if !w.isOnCurrentSpace, (!includeSpaces || !keepOtherSpacesInSnapshot) { return nil }
+                return w
             }
             let sorted = MRUOrdering.sort(list, timestamp: { $0.lastFocusedAt }, fallbackRank: { w in
                 // 当前桌面可见窗口按 z-order，其次已最小化，最后其他桌面。
@@ -509,7 +683,83 @@ final class WindowCatalog {
         let sortedApps = MRUOrdering.sort(apps, timestamp: { $0.lastActivatedAt }, fallbackRank: { app in
             app.windowIDs.compactMap { zIndex[$0] }.min() ?? farAway
         })
-        return CatalogSnapshot(apps: sortedApps, windows: windows, frontmostPID: frontmostPID)
+
+        // 组装 SpaceInfo（填充每桌面的有序用户窗口与全屏桌面名称）。
+        var spaces: [SpaceInfo] = []
+        if includeSpaces {
+            for display in managedDisplays {
+                for space in display.spaces {
+                    let rawIDs = rawWindowsBySpace[space.id] ?? []
+                    var userWindowIDs: [CGWindowID] = []
+                    var seen = Set<CGWindowID>()
+                    for wid in rawIDs where windows[wid] != nil && seen.insert(wid).inserted {
+                        userWindowIDs.append(wid)
+                    }
+                    for wid in space.fullscreenWindowIDs where windows[wid] != nil && seen.insert(wid).inserted {
+                        userWindowIDs.append(wid)
+                    }
+                    // 仅当 SLSCopyWindowsWithOptionsAndTags 不可用时，才按 spaceIDs 回退补充可见窗口。
+                    if SkyLight.copyWindowsWithOptionsAndTagsFn == nil {
+                        for w in windows.values where !w.isMinimized && w.spaceIDs.contains(space.id) && seen.insert(w.id).inserted {
+                            userWindowIDs.append(w.id)
+                        }
+                    }
+
+                    let title = space.kind == .fullscreen
+                        ? fullscreenSpaceTitle(windowIDs: space.fullscreenWindowIDs, pids: space.fullscreenPIDs, windows: windows)
+                        : ""
+
+                    spaces.append(SpaceInfo(
+                        id: space.id,
+                        displayUUID: space.displayUUID,
+                        index: space.index,
+                        desktopNumber: space.desktopNumber,
+                        kind: space.kind,
+                        isCurrent: space.isCurrent,
+                        fullscreenWindowIDs: space.fullscreenWindowIDs,
+                        fullscreenPIDs: space.fullscreenPIDs,
+                        title: title,
+                        windowIDs: userWindowIDs
+                    ))
+                }
+            }
+        }
+
+        return CatalogSnapshot(
+            apps: sortedApps,
+            windows: windows,
+            frontmostPID: frontmostPID,
+            spaces: spaces,
+            currentSpaceIDs: currentSpaceIDs
+        )
+    }
+
+    private func fullscreenSpaceTitle(windowIDs: [CGWindowID], pids: [pid_t], windows: [CGWindowID: WindowInfo]) -> String {
+        var labels: [String] = []
+        for (idx, wid) in windowIDs.enumerated() {
+            let pid = idx < pids.count ? pids[idx] : windows[wid]?.pid
+            let appName = pid.flatMap { records[$0]?.name ?? NSRunningApplication(processIdentifier: $0)?.localizedName } ?? ""
+            let rawTitle = (windows[wid]?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let label: String
+            if !rawTitle.isEmpty {
+                let cleaned = TitleFormatter.stripAppSuffix(rawTitle, appName: appName)
+                label = cleaned.isEmpty ? rawTitle : cleaned
+            } else {
+                label = appName
+            }
+            if !label.isEmpty, !labels.contains(label) {
+                labels.append(label)
+            }
+        }
+        if labels.isEmpty {
+            for pid in pids {
+                let name = records[pid]?.name ?? NSRunningApplication(processIdentifier: pid)?.localizedName ?? ""
+                if !name.isEmpty, !labels.contains(name) {
+                    labels.append(name)
+                }
+            }
+        }
+        return labels.joined(separator: " · ")
     }
 
     /// 最近激活的应用（排除自身），用于 Exposé 的"当前应用"。
@@ -604,13 +854,22 @@ final class OtherSpaceScanner: @unchecked Sendable {
         let pid: pid_t
         let title: String
         let frame: CGRect
+        let isFullscreen: Bool
+        let spaceIDs: [UInt64]
     }
 
     private let queue = DispatchQueue(label: "com.windowdeck.space-scan", qos: .utility)
 
     func scan(knownIDs: Set<CGWindowID>, trackedPIDs: Set<pid_t>, completion: @escaping @Sendable ([pid_t: [Candidate]]) -> Void) {
         queue.async {
-            let current = SkyLight.currentSpaceIDs()
+            let displays = SkyLight.managedDisplaySpaces()
+            let current = Set(displays.compactMap(\.currentSpaceID))
+            var fullscreenWindows = Set<CGWindowID>()
+            for display in displays {
+                for space in display.spaces where space.kind == .fullscreen {
+                    fullscreenWindows.formUnion(space.fullscreenWindowIDs)
+                }
+            }
             guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
                 completion([:])
                 return
@@ -632,7 +891,15 @@ final class OtherSpaceScanner: @unchecked Sendable {
                 guard let spaces = SkyLight.spaceIDs(for: id), !spaces.isEmpty,
                       current.isEmpty || Set(spaces).isDisjoint(with: current) else { continue }
                 let title = info[kCGWindowName as String] as? String ?? ""
-                result[pid, default: []].append(Candidate(id: id, pid: pid, title: title, frame: bounds))
+                let isFS = fullscreenWindows.contains(id)
+                result[pid, default: []].append(Candidate(
+                    id: id,
+                    pid: pid,
+                    title: title,
+                    frame: bounds,
+                    isFullscreen: isFS,
+                    spaceIDs: spaces
+                ))
             }
             completion(result)
         }

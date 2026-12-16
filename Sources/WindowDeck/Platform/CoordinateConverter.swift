@@ -48,4 +48,12 @@ extension NSScreen {
     var displayID: CGDirectDisplayID? {
         (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
     }
+
+    /// 显示器 UUID 字符串，与 `SLSCopyManagedDisplaySpaces` 中的 `"Display Identifier"` 对应。
+    var displayUUID: String? {
+        guard let id = displayID,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue(),
+              let str = CFUUIDCreateString(nil, uuid) else { return nil }
+        return str as String
+    }
 }

@@ -26,6 +26,12 @@ protocol OverlayContentDelegate: AnyObject {
     func overlayToggleBrowserTabGrouping()
     /// 标签页视图提示中的按钮（授权 / 打开系统设置 / 重试）。
     func overlayBrowserTabsMessageAction()
+    /// 切换到指定系统桌面（Space）并收起覆盖层。
+    func overlaySwitchSpace(_ space: SpaceInfo, on screen: NSScreen)
+    /// 切换指定屏幕的牌堆桌面筛选状态。
+    func overlaySetSpaceFilter(_ filter: DeckSpaceFilter, on screen: NSScreen)
+    /// 在指定屏幕上新建一个系统桌面（Space）。
+    func overlayCreateSpace(on screen: NSScreen)
 }
 
 /// 一块屏幕上覆盖层需要展示的内容。
@@ -35,6 +41,10 @@ struct OverlayContext {
     var settings: AppSettings
     /// 分配到本屏的窗口。
     var windowIDs: Set<CGWindowID>
+    /// 本屏的桌面（Space）列表。
+    var spaces: [SpaceInfo] = []
+    /// 当前激活的桌面筛选状态（默认仅当前桌面）。
+    var activeSpaceFilter: DeckSpaceFilter = .currentSpace
     /// Exposé 视图的目标应用。
     var exposePID: pid_t?
     /// Deck 中显示没有窗口的应用（只在一块屏幕上显示）。
@@ -64,7 +74,7 @@ final class AppTileView: NSView {
         layer?.cornerRadius = 12
         layer?.borderWidth = 0.5
         applyColors()
-        icon.image = NSRunningApplication(processIdentifier: pid)?.icon
+        icon.image = AppIconCache.shared.icon(for: pid)
         icon.imageScaling = .scaleProportionallyUpOrDown
         addSubview(icon)
     }
@@ -144,6 +154,8 @@ final class OverlayContentView: NSView {
         case flyIn
         /// 内容变化（关闭 / 收起窗口、切换应用）。
         case transition
+        /// 桌面切换 / 切换桌面筛选：立即切走旧桌面卡片并用轻量 0.1s 淡入，避免双桌面卡片重叠重排与全屏模糊掉帧。
+        case spaceSwitch
         case none
     }
 
@@ -165,12 +177,53 @@ final class OverlayContentView: NSView {
         var alignment: NSTextAlignment
     }
 
-    private struct LabelSpec {
+    private struct LabelSpec: Equatable {
         var text: String
         var frame: CGRect
         var size: CGFloat
         var alpha: CGFloat
         var background: Bool
+    }
+
+    private struct OverflowSpec: Equatable {
+        var pid: pid_t
+        var text: String
+        var frame: CGRect
+    }
+
+    private struct AppRenderKey: Equatable {
+        let pid: pid_t
+        let name: String
+        let isHidden: Bool
+        let isUnresponsive: Bool
+        let windowIDs: [CGWindowID]
+    }
+
+    private struct WindowRenderKey: Equatable {
+        let id: CGWindowID
+        let pid: pid_t
+        let title: String
+        let frame: CGRect
+        let isMinimized: Bool
+        let isFullscreen: Bool
+        let isOnCurrentSpace: Bool
+        let spaceIDs: [UInt64]
+        let capabilities: WindowCapabilities
+    }
+
+    private struct ScreenRenderSignature: Equatable {
+        let boundsWidth: Int
+        let boundsHeight: Int
+        let mode: OverlayMode
+        let activeSpaceFilter: DeckSpaceFilter
+        let exposePID: pid_t?
+        let browserTabsAvailable: Bool
+        let includeAppsWithoutWindows: Bool
+        let hasScreenRecordingPermission: Bool?
+        let settings: AppSettings
+        let spaces: [SpaceInfo]
+        let apps: [AppRenderKey]
+        let windows: [WindowRenderKey]
     }
 
     private struct Model {
@@ -194,22 +247,30 @@ final class OverlayContentView: NSView {
     private(set) var context: OverlayContext
     private let thumbnails: ThumbnailService
     private let tabPreviews: BrowserTabPreviewService
+    private let wallpapers: WallpaperService
 
     private let effectView = NSVisualEffectView()
     private let dimView = NSView()
+    private let spacesBarView = SpacesBarView()
     private let scrollView = NSScrollView()
     private let canvas = OverlayCanvasView()
     private let tabsView = BrowserTabsView()
     private let tabPreviewPane = BrowserTabPreviewPane()
+    private var spacesBarHeight: CGFloat = 0
 
     private var model = Model()
     private var cards: [CGWindowID: CardView] = [:]
+    private var cardPool: [CGWindowID: CardView] = [:]
     private var headers: [pid_t: AppHeaderView] = [:]
+    private var headerPool: [pid_t: AppHeaderView] = [:]
     private var panelViews: [pid_t: PanelBackgroundView] = [:]
     private var tileViews: [pid_t: AppTileView] = [:]
     private var labelViews: [OverlayLabel] = []
+    private var lastLabelSpecs: [LabelSpec] = []
     private var overflowViews: [BadgeView] = []
+    private var lastOverflowSpecs: [OverflowSpec] = []
     private var fadingViews: [NSView] = []
+    private var lastRenderSignature: ScreenRenderSignature?
 
     private(set) var selectedID: CGWindowID?
     private var hoveredCardID: CGWindowID?
@@ -222,11 +283,18 @@ final class OverlayContentView: NSView {
     private var fullTitlePopup: OverlayLabel?
     private var toastView: OverlayLabel?
 
-    init(screen: NSScreen, context: OverlayContext, thumbnails: ThumbnailService, tabPreviews: BrowserTabPreviewService) {
+    init(
+        screen: NSScreen,
+        context: OverlayContext,
+        thumbnails: ThumbnailService,
+        tabPreviews: BrowserTabPreviewService,
+        wallpapers: WallpaperService
+    ) {
         self.screen = screen
         self.context = context
         self.thumbnails = thumbnails
         self.tabPreviews = tabPreviews
+        self.wallpapers = wallpapers
         super.init(frame: NSRect(origin: .zero, size: screen.frame.size))
         wantsLayer = true
 
@@ -243,8 +311,22 @@ final class OverlayContentView: NSView {
         scrollView.contentView.drawsBackground = false
         scrollView.documentView = canvas
         canvas.wantsLayer = true
+        spacesBarView.isHidden = true
 
-        [effectView, dimView, scrollView].forEach(addSubview)
+        [effectView, dimView, scrollView, spacesBarView].forEach(addSubview)
+
+        spacesBarView.onSelectSpace = { [weak self] space, optionPressed in
+            self?.handleSpaceSelection(space, optionPressed: optionPressed)
+        }
+        spacesBarView.onSetFilter = { [weak self] filter in
+            guard let self else { return }
+            self.delegate?.overlaySetSpaceFilter(filter, on: self.screen)
+        }
+        spacesBarView.onCreateSpace = { [weak self] in
+            guard let self else { return }
+            self.delegate?.overlayCreateSpace(on: self.screen)
+        }
+        spacesBarView.onBackgroundClick = { [weak self] in self?.delegate?.overlayDismiss() }
 
         canvas.onMouseMoved = { [weak self] point in self?.updateHover(at: point) }
         canvas.onMouseExited = { [weak self] in self?.updateHover(at: nil) }
@@ -289,10 +371,57 @@ final class OverlayContentView: NSView {
         super.layout()
         effectView.frame = bounds
         dimView.frame = bounds
-        scrollView.frame = bounds
+        spacesBarView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: spacesBarHeight)
+        scrollView.frame = CGRect(x: 0, y: spacesBarHeight, width: bounds.width, height: max(bounds.height - spacesBarHeight, 100))
     }
 
     private var settings: AppSettings { context.settings }
+
+    private var showsSpacesBar: Bool {
+        context.mode == .deck && settings.deck.showSpacesBar && !context.spaces.isEmpty
+    }
+
+    private var defaultSpaceFilter: DeckSpaceFilter {
+        guard settings.showWindowsFromOtherSpaces else { return .currentSpace }
+        return settings.deck.defaultSpaceScope == .allSpaces ? .allSpaces : .currentSpace
+    }
+
+    private var effectiveWindowIDs: Set<CGWindowID> {
+        switch context.mode {
+        case .deck:
+            let currentSpaceID: UInt64? = settings.multiDisplay == .perScreen
+                ? context.spaces.first(where: \.isCurrent)?.id
+                : nil
+            return SpaceWindowFilter.filter(
+                windowIDs: context.windowIDs,
+                filter: context.activeSpaceFilter,
+                currentSpaceID: currentSpaceID,
+                snapshot: context.snapshot
+            )
+        case .expose:
+            guard !settings.showWindowsFromOtherSpaces else { return context.windowIDs }
+            return context.windowIDs.filter { id in
+                context.snapshot.windows[id]?.isOnCurrentSpace == true
+            }
+        }
+    }
+
+    private func handleSpaceSelection(_ space: SpaceInfo, optionPressed: Bool) {
+        guard let action = SpaceShortcutResolver.resolveSpaceInteraction(
+            target: space,
+            activeFilter: context.activeSpaceFilter,
+            defaultFilter: defaultSpaceFilter,
+            canShowAllSpaces: settings.showWindowsFromOtherSpaces,
+            clickAction: settings.deck.spaceClickAction,
+            optionPressed: optionPressed
+        ) else { return }
+        switch action {
+        case let .switchTo(target):
+            delegate?.overlaySwitchSpace(target, on: screen)
+        case let .setFilter(filter):
+            delegate?.overlaySetSpaceFilter(filter, on: screen)
+        }
+    }
 
     private var reduceMotion: Bool {
         switch settings.appearance.reduceMotion {
@@ -308,12 +437,16 @@ final class OverlayContentView: NSView {
     func present() {
         dimView.alphaValue = 0
         effectView.alphaValue = 0
+        spacesBarView.alphaValue = 0
         apply(context: context, animation: reduceMotion ? .none : .flyIn)
         let duration = reduceMotion ? 0.12 : 0.18
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = duration
             effectView.animator().alphaValue = 1
             dimView.animator().alphaValue = CGFloat(settings.appearance.dimOpacity)
+            if !spacesBarView.isHidden {
+                spacesBarView.animator().alphaValue = 1
+            }
         }
         if reduceMotion {
             canvas.alphaValue = 0
@@ -336,6 +469,7 @@ final class OverlayContentView: NSView {
             ctx.allowsImplicitAnimation = true
             effectView.animator().alphaValue = 0
             dimView.animator().alphaValue = 0
+            spacesBarView.animator().alphaValue = 0
             for (id, card) in cards {
                 if !reduce, id == windowID, let start = startFrame(for: card.windowInfo) {
                     card.animator().frame = start
@@ -355,15 +489,34 @@ final class OverlayContentView: NSView {
         })
     }
 
-    /// 内容变化（快照更新、切换 Exposé 应用）。
+    /// 内容变化（快照更新、切换 Exposé 应用、切桌面）。
     func update(context: OverlayContext, animation: Animation = .transition) {
+        if !context.showsBrowserTabs {
+            let sig = makeRenderSignature(for: context)
+            if sig == lastRenderSignature {
+                self.context = context
+                return
+            }
+        }
         apply(context: context, animation: reduceMotion && animation != .none ? .none : animation)
     }
 
     func updateThumbnail(_ id: CGWindowID, image: CGImage) {
         cards[id]?.setThumbnail(image, animated: true)
+        cardPool[id]?.setThumbnail(image, animated: false)
+        if !spacesBarView.isHidden {
+            spacesBarView.updateThumbnail(id, image: image)
+        }
         if model.tabPreviewFrame != nil, tabsView.effectiveSelectedRow?.window.windowID == id {
             updateTabPreview(for: tabsView.effectiveSelectedRow)
+        }
+    }
+
+    func updateWallpapers() {
+        guard !spacesBarView.isHidden else { return }
+        spacesBarView.updateWallpapers { [weak self] spaceID in
+            guard let self else { return nil }
+            return self.wallpapers.cachedWallpaper(for: spaceID, screen: self.screen)
         }
     }
 
@@ -376,10 +529,96 @@ final class OverlayContentView: NSView {
         model.cards.filter { !$0.isOverflow }.map(\.window) + model.browserSystemWindows
     }
 
+    /// 顶部多桌面条中展示的所有窗口 ID（含全屏窗口），用于同步刷新桌面缩略图。
+    var spacePreviewWindowIDs: [CGWindowID] {
+        guard showsSpacesBar else { return [] }
+        return context.spaces.flatMap { $0.windowIDs + $0.fullscreenWindowIDs }
+    }
+
+    private func makeRenderSignature(for ctx: OverlayContext) -> ScreenRenderSignature {
+        var relevantIDs = ctx.windowIDs
+        for space in ctx.spaces {
+            relevantIDs.formUnion(space.windowIDs)
+            relevantIDs.formUnion(space.fullscreenWindowIDs)
+        }
+        let appKeys: [AppRenderKey] = ctx.snapshot.apps.compactMap { app in
+            let wids = app.windowIDs.filter { relevantIDs.contains($0) }
+            if wids.isEmpty && !(ctx.includeAppsWithoutWindows && ctx.settings.deck.showAppsWithoutWindows) {
+                return nil
+            }
+            return AppRenderKey(
+                pid: app.pid,
+                name: app.name,
+                isHidden: app.isHidden,
+                isUnresponsive: app.isUnresponsive,
+                windowIDs: wids
+            )
+        }
+        let winKeys: [WindowRenderKey] = relevantIDs.sorted().compactMap { id in
+            guard let w = ctx.snapshot.windows[id] else { return nil }
+            return WindowRenderKey(
+                id: w.id,
+                pid: w.pid,
+                title: w.title,
+                frame: w.frame,
+                isMinimized: w.isMinimized,
+                isFullscreen: w.isFullscreen,
+                isOnCurrentSpace: w.isOnCurrentSpace,
+                spaceIDs: w.spaceIDs,
+                capabilities: w.capabilities
+            )
+        }
+        return ScreenRenderSignature(
+            boundsWidth: Int(bounds.width.rounded()),
+            boundsHeight: Int(bounds.height.rounded()),
+            mode: ctx.mode,
+            activeSpaceFilter: ctx.activeSpaceFilter,
+            exposePID: ctx.exposePID,
+            browserTabsAvailable: ctx.browserTabsAvailable,
+            includeAppsWithoutWindows: ctx.includeAppsWithoutWindows,
+            hasScreenRecordingPermission: ctx.hasScreenRecordingPermission,
+            settings: ctx.settings,
+            spaces: ctx.spaces,
+            apps: appKeys,
+            windows: winKeys
+        )
+    }
+
     private func apply(context newContext: OverlayContext, animation: Animation) {
         context = newContext
+        lastRenderSignature = newContext.showsBrowserTabs ? nil : makeRenderSignature(for: newContext)
+        if showsSpacesBar {
+            let topSafe = max(screen.frame.maxY - screen.visibleFrame.maxY, 0)
+            spacesBarHeight = spacesBarView.apply(
+                spaces: context.spaces,
+                activeFilter: context.activeSpaceFilter,
+                defaultFilter: defaultSpaceFilter,
+                canShowAllSpaces: settings.showWindowsFromOtherSpaces,
+                screen: screen,
+                snapshot: context.snapshot,
+                showThumbnails: settings.showThumbnails,
+                containerWidth: bounds.width,
+                topSafeInset: topSafe,
+                wallpaperProvider: { [weak self] spaceID in
+                    guard let self else { return nil }
+                    return self.wallpapers.cachedWallpaper(for: spaceID, screen: self.screen)
+                },
+                thumbnailProvider: { [weak self] windowID in
+                    self?.thumbnails.cached(windowID)
+                }
+            )
+            spacesBarView.isHidden = false
+            if animation != .flyIn {
+                spacesBarView.alphaValue = 1
+            }
+        } else {
+            spacesBarHeight = 0
+            spacesBarView.isHidden = true
+        }
+        scrollView.frame = CGRect(x: 0, y: spacesBarHeight, width: bounds.width, height: max(bounds.height - spacesBarHeight, 100))
+
         model = buildModel()
-        let viewport = bounds.size
+        let viewport = scrollView.bounds.size
         canvas.frame = NSRect(x: 0, y: 0, width: viewport.width, height: max(viewport.height, model.contentHeight))
         scrollView.hasVerticalScroller = model.contentHeight > viewport.height
 
@@ -406,7 +645,7 @@ final class OverlayContentView: NSView {
         let f = screen.frame
         let v = screen.visibleFrame
         return NSEdgeInsets(
-            top: max(f.maxY - v.maxY, 0) + 36,
+            top: spacesBarHeight > 0 ? 24 : max(f.maxY - v.maxY, 0) + 36,
             left: max(v.minX - f.minX, 0) + 48,
             bottom: max(v.minY - f.minY, 0) + 36,
             right: max(f.maxX - v.maxX, 0) + 48
@@ -415,16 +654,17 @@ final class OverlayContentView: NSView {
 
     private func buildModel() -> Model {
         let insets = contentInsets
+        let viewportSize = scrollView.bounds.size
         let bounds = CGRect(
             x: insets.left,
             y: insets.top,
-            width: max(self.bounds.width - insets.left - insets.right, 100),
-            height: max(self.bounds.height - insets.top - insets.bottom, 100)
+            width: max(viewportSize.width - insets.left - insets.right, 100),
+            height: max(viewportSize.height - insets.top - insets.bottom, 100)
         )
         var model: Model
         if context.mode == .expose, context.showsBrowserTabs {
             model = buildBrowserTabs(bounds: bounds)
-            model.contentHeight = max(model.contentHeight + insets.top + insets.bottom, self.bounds.height)
+            model.contentHeight = max(model.contentHeight + insets.top + insets.bottom, viewportSize.height)
             return model
         }
         switch (context.mode, settings.showThumbnails) {
@@ -445,24 +685,42 @@ final class OverlayContentView: NSView {
         if model.cards.isEmpty, model.tiles.isEmpty {
             let text: String
             switch context.mode {
-            case .deck: text = String(localized: "没有可显示的窗口")
+            case .deck:
+                let shownSpace: SpaceInfo? = switch context.activeSpaceFilter {
+                case .allSpaces:
+                    nil
+                case .currentSpace:
+                    context.spaces.count > 1 ? context.spaces.first(where: \.isCurrent) : nil
+                case let .space(filterID):
+                    context.spaces.first(where: { $0.id == filterID })
+                }
+                if let space = shownSpace {
+                    let spaceTitle = SpacesBarView.localizedTitle(for: space)
+                    text = String(localized: "「\(spaceTitle)」没有可显示的窗口")
+                } else {
+                    text = String(localized: "没有可显示的窗口")
+                }
             case .expose: text = exposeApp.map { String(localized: "「\($0.name)」没有可显示的窗口") } ?? String(localized: "没有当前应用")
             }
             model.labels.append(LabelSpec(text: text, frame: CGRect(x: bounds.minX, y: bounds.midY - 20, width: bounds.width, height: 40), size: 20, alpha: 0.7, background: false))
         }
-        model.contentHeight = max(model.contentHeight + insets.top + insets.bottom, self.bounds.height)
+        model.contentHeight = max(model.contentHeight + insets.top + insets.bottom, viewportSize.height)
         return model
     }
 
     private func windows(of app: AppInfo) -> [WindowInfo] {
-        app.windowIDs.compactMap { id in
-            context.windowIDs.contains(id) ? context.snapshot.windows[id] : nil
+        let allowed = effectiveWindowIDs
+        return app.windowIDs.compactMap { id in
+            allowed.contains(id) ? context.snapshot.windows[id] : nil
         }
     }
 
     private func deckApps() -> [AppInfo] {
-        context.snapshot.apps.filter { app in
-            !windows(of: app).isEmpty || (context.includeAppsWithoutWindows && settings.deck.showAppsWithoutWindows)
+        let allowsEmptyApps = context.includeAppsWithoutWindows
+            && settings.deck.showAppsWithoutWindows
+            && context.activeSpaceFilter.explicitSpaceID == nil
+        return context.snapshot.apps.filter { app in
+            !windows(of: app).isEmpty || (allowsEmptyApps && app.windowIDs.isEmpty)
         }
     }
 
@@ -525,7 +783,11 @@ final class OverlayContentView: NSView {
     }
 
     private func exposeTitleLabel(app: AppInfo, bounds: CGRect, summary: String? = nil) -> LabelSpec {
-        let others = context.snapshot.apps.filter { !$0.windowIDs.isEmpty && $0.pid != app.pid }.count
+        let others = context.snapshot.apps.filter { candidate in
+            candidate.pid != app.pid && context.snapshot.windows(of: candidate).contains {
+                settings.showWindowsFromOtherSpaces || $0.isOnCurrentSpace
+            }
+        }.count
         var text = app.name
         if let summary { text += "  ·  " + summary }
         if context.browserTabsAvailable {
@@ -728,12 +990,13 @@ final class OverlayContentView: NSView {
 
     // MARK: 视图同步
 
-    /// 窗口在本屏上的真实位置（覆盖层坐标）；不在本屏、已收起或在其他桌面时返回 nil。
+    /// 窗口在本屏上的真实位置（滚动区 canvas 坐标）；不在本屏、已收起或在其他桌面时返回 nil。
     private func startFrame(for window: WindowInfo) -> CGRect? {
         guard window.isOnCurrentSpace, !window.isMinimized,
               context.snapshot.app(pid: window.pid)?.isHidden != true else { return nil }
         let rect = CoordinateConverter.overlayRect(fromAX: window.frame, screen: screen)
-        guard rect.intersects(bounds) else { return nil }
+            .offsetBy(dx: 0, dy: -spacesBarHeight)
+        guard rect.intersects(scrollView.bounds) else { return nil }
         return rect
     }
 
@@ -744,8 +1007,19 @@ final class OverlayContentView: NSView {
             return
         }
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = animation == .flyIn ? 0.26 : 0.2
-            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+            switch animation {
+            case .flyIn:
+                ctx.duration = 0.26
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+            case .transition:
+                ctx.duration = 0.2
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+            case .spaceSwitch:
+                ctx.duration = 0.11
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            case .none:
+                ctx.duration = 0
+            }
             ctx.allowsImplicitAnimation = true
             changes()
         }, completionHandler: {
@@ -753,7 +1027,38 @@ final class OverlayContentView: NSView {
         })
     }
 
+    private func recycleCard(_ card: CardView) {
+        card.removeFromSuperview()
+        card.isHovered = false
+        card.isSelected = false
+        card.alphaValue = 1
+        if cardPool.count < 64 {
+            cardPool[card.windowID] = card
+        }
+    }
+
+    private func recycleHeader(_ header: AppHeaderView) {
+        header.removeFromSuperview()
+        header.isHovered = false
+        header.alphaValue = 1
+        if headerPool.count < 32 {
+            headerPool[header.pid] = header
+        }
+    }
+
     private func applyCards(animation: Animation) {
+        if animation == .spaceSwitch, !fadingViews.isEmpty {
+            let stale = fadingViews
+            fadingViews.removeAll()
+            for view in stale {
+                if let card = view as? CardView, cards[card.windowID] == nil {
+                    recycleCard(card)
+                } else {
+                    view.removeFromSuperview()
+                }
+            }
+        }
+
         var seen = Set<CGWindowID>()
         var moves: [(CardView, CGRect, CGFloat)] = []
         let cardAspectMode: DeckAspectMode = context.mode == .deck ? settings.deck.aspectMode : .smartFit
@@ -766,20 +1071,43 @@ final class OverlayContentView: NSView {
                 card.isOverflow = spec.isOverflow
                 card.isExpanded = expandedPID == spec.app.pid
                 card.update(window: spec.window, app: spec.app, title: spec.title, style: spec.style, settings: settings)
-                moves.append((card, spec.frame, targetAlpha))
+                if animation == .spaceSwitch {
+                    if card.frame != spec.frame {
+                        card.frame = spec.frame
+                    }
+                    card.alphaValue = targetAlpha
+                } else if card.frame != spec.frame || abs(card.alphaValue - targetAlpha) > 0.001 {
+                    moves.append((card, spec.frame, targetAlpha))
+                }
                 continue
             }
-            let card = CardView(window: spec.window, app: spec.app, title: spec.title, style: spec.style, settings: settings)
-            card.thumbnailAspectMode = cardAspectMode
-            card.deckDepth = spec.depth
-            card.isOverflow = spec.isOverflow
-            card.isExpanded = expandedPID == spec.app.pid
-            if spec.style != .row {
-                card.setThumbnail(thumbnails.cached(spec.window.id), animated: false)
-            }
-            card.onAction = { [weak self, weak card] action in
-                guard let self, let card else { return }
-                self.handle(action, card: card)
+
+            let card: CardView
+            if let pooled = cardPool.removeValue(forKey: spec.window.id) {
+                card = pooled
+                card.isHovered = false
+                card.isSelected = false
+                card.thumbnailAspectMode = cardAspectMode
+                card.deckDepth = spec.depth
+                card.isOverflow = spec.isOverflow
+                card.isExpanded = expandedPID == spec.app.pid
+                card.update(window: spec.window, app: spec.app, title: spec.title, style: spec.style, settings: settings)
+                if spec.style != .row {
+                    card.setThumbnail(thumbnails.cached(spec.window.id), animated: false)
+                }
+            } else {
+                card = CardView(window: spec.window, app: spec.app, title: spec.title, style: spec.style, settings: settings)
+                card.thumbnailAspectMode = cardAspectMode
+                card.deckDepth = spec.depth
+                card.isOverflow = spec.isOverflow
+                card.isExpanded = expandedPID == spec.app.pid
+                if spec.style != .row {
+                    card.setThumbnail(thumbnails.cached(spec.window.id), animated: false)
+                }
+                card.onAction = { [weak self, weak card] action in
+                    guard let self, let card else { return }
+                    self.handle(action, card: card)
+                }
             }
             cards[spec.window.id] = card
             canvas.addSubview(card)
@@ -792,66 +1120,119 @@ final class OverlayContentView: NSView {
                     card.frame = spec.frame.insetBy(dx: spec.frame.width * 0.04, dy: spec.frame.height * 0.04)
                     card.alphaValue = 0
                 }
-            case .transition:
+                card.layoutSubtreeIfNeeded()
+                moves.append((card, spec.frame, targetAlpha))
+            case .transition, .spaceSwitch:
                 card.frame = spec.frame
                 card.alphaValue = 0
+                card.layoutSubtreeIfNeeded()
+                if targetAlpha > 0 {
+                    moves.append((card, spec.frame, targetAlpha))
+                }
             case .none:
                 card.frame = spec.frame
                 card.alphaValue = targetAlpha
+                card.layoutSubtreeIfNeeded()
             }
-            card.layoutSubtreeIfNeeded()
-            moves.append((card, spec.frame, targetAlpha))
         }
 
         let removed = cards.filter { !seen.contains($0.key) }
-        for (id, card) in removed {
+        for (id, _) in removed {
             cards[id] = nil
-            fadingViews.append(card)
         }
         if hoveredCardID.map({ !seen.contains($0) }) ?? false { hoveredCardID = nil }
 
+        // 切桌面或无动画时直接回收旧桌面卡片，避免 15+ 张半透明旧卡与新卡在全屏模糊层上重叠合成掉帧。
+        if animation == .spaceSwitch || animation == .none {
+            for (_, card) in removed {
+                recycleCard(card)
+            }
+            guard !moves.isEmpty else { return }
+            animate(animation) {
+                for (card, frame, alpha) in moves {
+                    if card.frame != frame { card.animator().frame = frame }
+                    if abs(card.alphaValue - alpha) > 0.001 { card.animator().alphaValue = alpha }
+                }
+            }
+            return
+        }
+
+        for (_, card) in removed {
+            fadingViews.append(card)
+        }
+        guard !moves.isEmpty || !removed.isEmpty else { return }
+
         animate(animation, {
             for (card, frame, alpha) in moves {
-                card.animator().frame = frame
-                card.animator().alphaValue = alpha
-                card.layoutSubtreeIfNeeded()
+                if card.frame != frame { card.animator().frame = frame }
+                if abs(card.alphaValue - alpha) > 0.001 { card.animator().alphaValue = alpha }
             }
             for (_, card) in removed {
                 card.animator().alphaValue = 0
             }
         }, completion: { [weak self] in
-            for (_, card) in removed { card.removeFromSuperview() }
-            self?.fadingViews.removeAll { view in removed.contains { $0.value === view } }
+            guard let self else { return }
+            for (id, card) in removed {
+                if self.cards[id] == nil {
+                    self.recycleCard(card)
+                }
+            }
+            self.fadingViews.removeAll { view in removed.contains { $0.value === view } }
         })
     }
 
     private func applyHeaders(animation: Animation) {
         var seen = Set<pid_t>()
+        var headerMoves: [(AppHeaderView, CGRect)] = []
+        var headerFades: [AppHeaderView] = []
         for spec in model.headers {
             seen.insert(spec.app.pid)
-            let header: AppHeaderView
             if let existing = headers[spec.app.pid] {
-                header = existing
-                header.update(app: spec.app, windowCount: spec.windowCount)
-                animate(animation == .flyIn ? .none : animation) { header.animator().frame = spec.frame }
+                existing.update(app: spec.app, windowCount: spec.windowCount)
+                if existing.frame != spec.frame {
+                    if animation == .flyIn || animation == .spaceSwitch || animation == .none {
+                        existing.frame = spec.frame
+                    } else {
+                        headerMoves.append((existing, spec.frame))
+                    }
+                }
             } else {
-                header = AppHeaderView(app: spec.app, windowCount: spec.windowCount, alignment: spec.alignment)
                 let pid = spec.app.pid
-                header.onHide = { [weak self] in self?.delegate?.overlayHideApp(pid) }
-                header.onQuit = { [weak self] in self?.delegate?.overlayQuitApp(pid) }
-                header.onClick = { [weak self] in self?.focusFrontWindow(of: pid) }
+                let header: AppHeaderView
+                if let pooled = headerPool.removeValue(forKey: pid) {
+                    header = pooled
+                    header.isHovered = false
+                    header.alphaValue = 1
+                    header.update(app: spec.app, windowCount: spec.windowCount)
+                } else {
+                    header = AppHeaderView(app: spec.app, windowCount: spec.windowCount, alignment: spec.alignment)
+                    header.onHide = { [weak self] in self?.delegate?.overlayHideApp(pid) }
+                    header.onQuit = { [weak self] in self?.delegate?.overlayQuitApp(pid) }
+                    header.onClick = { [weak self] in self?.focusFrontWindow(of: pid) }
+                }
                 header.frame = spec.frame
                 headers[pid] = header
                 canvas.addSubview(header)
                 if animation != .none {
                     header.alphaValue = 0
-                    animate(.transition) { header.animator().alphaValue = 1 }
+                    headerFades.append(header)
                 }
             }
         }
         for (pid, header) in headers where !seen.contains(pid) {
-            header.removeFromSuperview()
             headers[pid] = nil
+            recycleHeader(header)
+        }
+        if !headerMoves.isEmpty || !headerFades.isEmpty {
+            let groupAnimation: Animation = animation == .spaceSwitch ? .spaceSwitch : .transition
+            animate(groupAnimation) {
+                for (header, frame) in headerMoves {
+                    header.animator().frame = frame
+                }
+                for header in headerFades {
+                    header.animator().alphaValue = 1
+                }
+            }
         }
 
         var seenTiles = Set<pid_t>()
@@ -874,15 +1255,29 @@ final class OverlayContentView: NSView {
 
     private func applyPanels(animation: Animation) {
         var seen = Set<pid_t>()
+        var panelMoves: [(PanelBackgroundView, CGRect)] = []
         for (pid, frame) in model.panels {
             seen.insert(pid)
             if let panel = panelViews[pid] {
-                animate(animation == .flyIn ? .none : animation) { panel.animator().frame = frame }
+                if panel.frame != frame {
+                    if animation == .flyIn || animation == .spaceSwitch || animation == .none {
+                        panel.frame = frame
+                    } else {
+                        panelMoves.append((panel, frame))
+                    }
+                }
             } else {
                 let panel = PanelBackgroundView()
                 panel.frame = frame
                 panelViews[pid] = panel
                 canvas.addSubview(panel)
+            }
+        }
+        if !panelMoves.isEmpty {
+            animate(animation) {
+                for (panel, frame) in panelMoves {
+                    panel.animator().frame = frame
+                }
             }
         }
         for (pid, panel) in panelViews where !seen.contains(pid) {
@@ -960,20 +1355,27 @@ final class OverlayContentView: NSView {
     }
 
     private func applyLabels() {
-        labelViews.forEach { $0.removeFromSuperview() }
-        overflowViews.forEach { $0.removeFromSuperview() }
-        labelViews = model.labels.map { spec in
-            let label = OverlayLabel(text: spec.text, size: spec.size, alpha: spec.alpha, background: spec.background)
-            label.frame = spec.frame
-            canvas.addSubview(label)
-            return label
+        if model.labels != lastLabelSpecs {
+            lastLabelSpecs = model.labels
+            labelViews.forEach { $0.removeFromSuperview() }
+            labelViews = model.labels.map { spec in
+                let label = OverlayLabel(text: spec.text, size: spec.size, alpha: spec.alpha, background: spec.background)
+                label.frame = spec.frame
+                canvas.addSubview(label)
+                return label
+            }
         }
-        overflowViews = model.overflow.map { item in
-            let badge = BadgeView(text: item.text)
-            let width = badge.fittingWidth
-            badge.frame = CGRect(x: item.frame.maxX - width, y: item.frame.minY, width: width, height: 22)
-            canvas.addSubview(badge)
-            return badge
+        let overflowSpecs = model.overflow.map { OverflowSpec(pid: $0.pid, text: $0.text, frame: $0.frame) }
+        if overflowSpecs != lastOverflowSpecs {
+            lastOverflowSpecs = overflowSpecs
+            overflowViews.forEach { $0.removeFromSuperview() }
+            overflowViews = model.overflow.map { item in
+                let badge = BadgeView(text: item.text)
+                let width = badge.fittingWidth
+                badge.frame = CGRect(x: item.frame.maxX - width, y: item.frame.minY, width: width, height: 22)
+                canvas.addSubview(badge)
+                return badge
+            }
         }
     }
 
@@ -996,7 +1398,10 @@ final class OverlayContentView: NSView {
         }
         if let popup = fullTitlePopup { ordered.append(popup) }
         if let toast = toastView { ordered.append(toast) }
-        canvas.subviews = ordered
+        if canvas.subviews.count != ordered.count
+            || !zip(canvas.subviews, ordered).allSatisfy({ $0 === $1 }) {
+            canvas.subviews = ordered
+        }
     }
 
     // MARK: 悬停与展开
@@ -1053,9 +1458,9 @@ final class OverlayContentView: NSView {
 
     private func expand(_ pid: pid_t, animated: Bool) {
         guard let deck = model.decks[pid], let ids = model.deckWindows[pid], ids.count > 1 else { return }
-        let viewport = CGRect(origin: scrollView.contentView.bounds.origin, size: bounds.size)
+        let viewport = CGRect(origin: scrollView.contentView.bounds.origin, size: scrollView.bounds.size)
         let insets = contentInsets
-        let limit = CGRect(x: insets.left, y: viewport.minY + insets.top, width: bounds.width - insets.left - insets.right, height: bounds.height - insets.top - insets.bottom)
+        let limit = CGRect(x: insets.left, y: viewport.minY + insets.top, width: scrollView.bounds.width - insets.left - insets.right, height: scrollView.bounds.height - insets.top - insets.bottom)
         let region = DeckLayout.expansionRegion(cell: deck.cellFrame, bounds: limit, factor: ids.count > 4 ? 2.0 : 1.6)
         let windows = ids.compactMap { context.snapshot.windows[$0] }
         let band = TitleRenderer.bandHeight(for: settings.titleStyle)
@@ -1188,6 +1593,9 @@ final class OverlayContentView: NSView {
 
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if context.mode == .deck, !context.spaces.isEmpty, handleSpacesKey(event, flags: flags) {
+            return
+        }
         if context.mode == .expose, context.browserTabsAvailable,
            Int(event.keyCode) == kVK_ANSI_T, flags.isDisjoint(with: [.command, .control, .option]) {
             delegate?.overlayToggleBrowserTabs()
@@ -1223,6 +1631,61 @@ final class OverlayContentView: NSView {
             if let id = selectedID, let card = cards[id] { handle(.toggleMinimize, card: card) }
         default:
             super.keyDown(with: event)
+        }
+    }
+
+    /// 牌堆视图的多桌面快捷键：1-9 快速选/切桌面、⌥+1-9 按桌面筛选、0 显示全部桌面、⌃←/⌃→ 切换相邻桌面、⌘N 新建桌面。
+    private func handleSpacesKey(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
+        let code = Int(event.keyCode)
+        // ⌘N 在当前屏幕新建桌面。
+        if code == kVK_ANSI_N, flags.contains(.command), flags.isDisjoint(with: [.option, .control, .shift]) {
+            delegate?.overlayCreateSpace(on: screen)
+            return true
+        }
+        // ⌃← / ⌃→ 直接切换到左/右相邻桌面。
+        if flags.contains(.control), flags.isDisjoint(with: [.command, .option]) {
+            if code == kVK_LeftArrow || code == kVK_RightArrow {
+                let delta = code == kVK_RightArrow ? 1 : -1
+                if let target = SpaceShortcutResolver.adjacentSpace(in: context.spaces, delta: delta, activeFilter: context.activeSpaceFilter) {
+                    delegate?.overlaySwitchSpace(target, on: screen)
+                }
+                return true
+            }
+        }
+        // 0-9（含小键盘），不带 Command / Control。
+        guard flags.isDisjoint(with: [.command, .control]),
+              let digit = Self.digit(forKeyCode: code) else { return false }
+        guard let action = SpaceShortcutResolver.resolveDigit(
+            digit,
+            spaces: context.spaces,
+            activeFilter: context.activeSpaceFilter,
+            defaultFilter: defaultSpaceFilter,
+            canShowAllSpaces: settings.showWindowsFromOtherSpaces,
+            clickAction: settings.deck.spaceClickAction,
+            optionPressed: flags.contains(.option)
+        ) else { return false }
+        switch action {
+        case let .switchTo(space):
+            delegate?.overlaySwitchSpace(space, on: screen)
+        case let .setFilter(filter):
+            delegate?.overlaySetSpaceFilter(filter, on: screen)
+        }
+        return true
+    }
+
+    private static func digit(forKeyCode code: Int) -> Int? {
+        switch code {
+        case kVK_ANSI_0, kVK_ANSI_Keypad0: 0
+        case kVK_ANSI_1, kVK_ANSI_Keypad1: 1
+        case kVK_ANSI_2, kVK_ANSI_Keypad2: 2
+        case kVK_ANSI_3, kVK_ANSI_Keypad3: 3
+        case kVK_ANSI_4, kVK_ANSI_Keypad4: 4
+        case kVK_ANSI_5, kVK_ANSI_Keypad5: 5
+        case kVK_ANSI_6, kVK_ANSI_Keypad6: 6
+        case kVK_ANSI_7, kVK_ANSI_Keypad7: 7
+        case kVK_ANSI_8, kVK_ANSI_Keypad8: 8
+        case kVK_ANSI_9, kVK_ANSI_Keypad9: 9
+        default: nil
         }
     }
 

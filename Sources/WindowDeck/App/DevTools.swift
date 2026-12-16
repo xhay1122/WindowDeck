@@ -54,7 +54,12 @@ enum DevTools {
                 let begin = Date()
                 let snapshot = catalog.snapshot()
                 let snapshotMs = Date().timeIntervalSince(begin) * 1000
-                print("== catalog after \(String(format: "%.1f", Date().timeIntervalSince(started)))s: \(snapshot.apps.count) apps, \(snapshot.windows.count) windows (snapshot \(String(format: "%.1f", snapshotMs))ms)")
+                print("== catalog after \(String(format: "%.1f", Date().timeIntervalSince(started)))s: \(snapshot.apps.count) apps, \(snapshot.windows.count) windows, \(snapshot.spaces.count) spaces (snapshot \(String(format: "%.1f", snapshotMs))ms)")
+                for space in snapshot.spaces {
+                    let kind = space.kind == .desktop ? "desktop #\(space.desktopNumber ?? 0)" : "fullscreen"
+                    let cur = space.isCurrent ? " [current]" : ""
+                    print("  space \(space.id) [\(space.displayUUID.prefix(8))]: \(kind)\(cur), \(space.windowIDs.count) windows, fsWids=\(space.fullscreenWindowIDs.count)")
+                }
                 for app in snapshot.apps where !app.windowIDs.isEmpty {
                     let windows = snapshot.windows(of: app)
                     let minimized = windows.filter(\.isMinimized).count
@@ -158,15 +163,25 @@ enum DevTools {
             print("no screen")
             return
         }
-        let (snapshot, images) = syntheticSnapshot(screen: screen)
+        let (snapshot, images, wallpapersMap) = syntheticSnapshot(screen: screen)
         let thumbnails = ThumbnailService()
         for (id, image) in images { thumbnails.inject(image, for: id) }
+        let wallpapers = WallpaperService()
+        for (spaceID, image) in wallpapersMap { wallpapers.inject(image, forSpace: spaceID) }
         let tabPreviews = BrowserTabPreviewService()
         tabPreviews.isEnabled = true
 
         var settings = AppSettings()
         var dark = true
-        func render(_ name: String, mode: OverlayMode, tabs: BrowserTabsState? = nil, favicons: [String: NSImage] = [:], tweak: (inout AppSettings) -> Void = { _ in }) {
+        func render(
+            _ name: String,
+            mode: OverlayMode,
+            tabs: BrowserTabsState? = nil,
+            favicons: [String: NSImage] = [:],
+            spaceFilter: DeckSpaceFilter = .currentSpace,
+            spacesOverride: [SpaceInfo]? = nil,
+            tweak: (inout AppSettings) -> Void = { _ in }
+        ) {
             var s = settings
             tweak(&s)
             let context = OverlayContext(
@@ -174,6 +189,8 @@ enum DevTools {
                 snapshot: snapshot,
                 settings: s,
                 windowIDs: Set(snapshot.windows.keys),
+                spaces: spacesOverride ?? snapshot.spaces(forDisplayUUID: screen.displayUUID),
+                activeSpaceFilter: spaceFilter,
                 exposePID: snapshot.apps.first?.pid,
                 includeAppsWithoutWindows: true,
                 browserTabsAvailable: tabs != nil,
@@ -182,7 +199,7 @@ enum DevTools {
                 browserFavicons: favicons,
                 hasScreenRecordingPermission: true
             )
-            let content = OverlayContentView(screen: screen, context: context, thumbnails: thumbnails, tabPreviews: tabPreviews)
+            let content = OverlayContentView(screen: screen, context: context, thumbnails: thumbnails, tabPreviews: tabPreviews, wallpapers: wallpapers)
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: screen.frame.size), styleMask: .borderless, backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = content
@@ -199,6 +216,9 @@ enum DevTools {
             dark = isDark
             settings = AppSettings()
             render("deck", mode: .deck)
+            render("deck-all-spaces", mode: .deck, spaceFilter: .allSpaces)
+            render("deck-single-space", mode: .deck, spacesOverride: snapshot.spaces(forDisplayUUID: screen.displayUUID).prefix(1).map { $0 })
+            render("deck-space-filtered", mode: .deck, spaceFilter: .space(2))
             render("deck-adaptive", mode: .deck) { $0.deck.aspectMode = .adaptiveCard }
             render("deck-fill", mode: .deck) { $0.deck.aspectMode = .fillTop }
             render("deck-large-title", mode: .deck) { $0.titleStyle.fontSize = 26; $0.titleStyle.maxLines = 2; $0.trafficLights.visibility = .always }
@@ -388,8 +408,10 @@ enum DevTools {
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
     }
 
-    private static func syntheticSnapshot(screen: NSScreen) -> (CatalogSnapshot, [CGWindowID: CGImage]) {
+    private static func syntheticSnapshot(screen: NSScreen) -> (CatalogSnapshot, [CGWindowID: CGImage], [UInt64: CGImage]) {
         let pid = ProcessInfo.processInfo.processIdentifier
+        let displayUUID = screen.displayUUID ?? "Main"
+        let screenAX = CoordinateConverter.axRect(fromCocoa: screen.frame)
         let specs: [(name: String, bundleID: String?, titles: [String])] = [
             ("Code", "com.microsoft.VSCode", [
                 "OverlayContentView.swift — WindowDeck",
@@ -406,26 +428,62 @@ enum DevTools {
             ("Finder", "com.apple.finder", ["下载", "文稿"]),
             ("预览", "com.apple.Preview", ["technical-design.pdf"]),
             ("iPhone 镜像", "com.apple.ScreenContinuity", ["iPhone 镜像"]),
+            ("Keynote", "com.apple.iWork.Keynote", ["Presentation.key"]),
         ]
         var windows: [CGWindowID: WindowInfo] = [:]
         var apps: [AppInfo] = []
         var images: [CGWindowID: CGImage] = [:]
+        var space1IDs: [CGWindowID] = []
+        var space2IDs: [CGWindowID] = []
+        var space3IDs: [CGWindowID] = []
         var next: CGWindowID = 100
-        let palette: [NSColor] = [.systemBlue, .systemOrange, .systemGreen, .systemPurple, .systemTeal, .systemPink, .systemIndigo]
+        let palette: [NSColor] = [.systemBlue, .systemOrange, .systemGreen, .systemPurple, .systemTeal, .systemPink, .systemIndigo, .systemCyan]
         for (index, spec) in specs.enumerated() {
             var ids: [CGWindowID] = []
             for (w, title) in spec.titles.enumerated() {
                 let id = next
                 next += 1
                 let isPortraitPhone = spec.bundleID == "com.apple.ScreenContinuity"
-                let size = isPortraitPhone
-                    ? CGSize(width: 326, height: 718)
-                    : [CGSize(width: 1440, height: 900), CGSize(width: 1100, height: 800), CGSize(width: 900, height: 1000)][(index + w) % 3]
-                var info = WindowInfo(id: id, pid: pid, title: title, frame: CGRect(x: 80 + CGFloat(w) * 40, y: 80 + CGFloat(w) * 30, width: size.width, height: size.height))
-                if index == 0, w == 3 { info.isMinimized = true }
-                if index == 1, w == 1 { info.isOnCurrentSpace = false }
+                let isFullscreenDemo = spec.bundleID == "com.apple.iWork.Keynote"
+                let size: CGSize = if isFullscreenDemo {
+                    screenAX.size
+                } else if isPortraitPhone {
+                    CGSize(width: 326, height: 718)
+                } else {
+                    [CGSize(width: 1440, height: 900), CGSize(width: 1100, height: 800), CGSize(width: 900, height: 1000)][(index + w) % 3]
+                }
+                let origin: CGPoint = if isFullscreenDemo {
+                    screenAX.origin
+                } else {
+                    CGPoint(
+                        x: screenAX.minX + 80 + CGFloat((index * 150 + w * 40) % max(Int(screenAX.width - size.width * 0.5), 240)),
+                        y: screenAX.minY + 60 + CGFloat((index * 60 + w * 30) % max(Int(screenAX.height - size.height * 0.5), 180))
+                    )
+                }
+                let spaceID: UInt64 = if isFullscreenDemo {
+                    3
+                } else if index == 1 && w == 1 || index == 3 || index == 5 {
+                    2
+                } else {
+                    1
+                }
+                let info = WindowInfo(
+                    id: id,
+                    pid: pid,
+                    title: title,
+                    frame: CGRect(origin: origin, size: size),
+                    isMinimized: index == 0 && w == 3,
+                    isFullscreen: isFullscreenDemo,
+                    isOnCurrentSpace: spaceID == 1,
+                    spaceIDs: [spaceID]
+                )
                 windows[id] = info
                 ids.append(id)
+                switch spaceID {
+                case 1: space1IDs.append(id)
+                case 2: space2IDs.append(id)
+                default: space3IDs.append(id)
+                }
                 images[id] = isPortraitPhone
                     ? fakePhoneImage(size: size).map { ThumbnailLayout.trimTransparentEdges($0) }
                     : fakeWindowImage(size: size, color: palette[index % palette.count], title: title)
@@ -439,11 +497,54 @@ enum DevTools {
         for app in apps {
             for id in app.windowIDs {
                 if let w = windows[id] {
-                    windows[id] = WindowInfo(id: w.id, pid: app.pid, title: w.title, frame: w.frame, isMinimized: w.isMinimized, isFullscreen: w.isFullscreen, isOnCurrentSpace: w.isOnCurrentSpace, capabilities: w.capabilities)
+                    windows[id] = WindowInfo(
+                        id: w.id,
+                        pid: app.pid,
+                        title: w.title,
+                        frame: w.frame,
+                        isMinimized: w.isMinimized,
+                        isFullscreen: w.isFullscreen,
+                        isOnCurrentSpace: w.isOnCurrentSpace,
+                        spaceIDs: w.spaceIDs,
+                        capabilities: w.capabilities
+                    )
                 }
             }
         }
-        return (CatalogSnapshot(apps: apps, windows: windows, frontmostPID: apps.first?.pid), images)
+        let fsAppPID = apps.last?.pid ?? -7
+        let spaces: [SpaceInfo] = [
+            SpaceInfo(id: 1, displayUUID: displayUUID, index: 0, desktopNumber: 1, kind: .desktop, isCurrent: true, windowIDs: space1IDs),
+            SpaceInfo(id: 2, displayUUID: displayUUID, index: 1, desktopNumber: 2, kind: .desktop, isCurrent: false, windowIDs: space2IDs),
+            SpaceInfo(id: 3, displayUUID: displayUUID, index: 2, desktopNumber: nil, kind: .fullscreen, isCurrent: false, fullscreenWindowIDs: space3IDs, fullscreenPIDs: [fsAppPID], title: "Presentation.key", windowIDs: space3IDs),
+        ]
+        var wallpapers: [UInt64: CGImage] = [:]
+        if let wp1 = fakeWallpaperImage(top: NSColor(srgbRed: 0.42, green: 0.68, blue: 0.90, alpha: 1), bottom: NSColor(srgbRed: 0.85, green: 0.62, blue: 0.36, alpha: 1)) {
+            wallpapers[1] = wp1
+            wallpapers[2] = wp1
+        }
+        let snapshot = CatalogSnapshot(apps: apps, windows: windows, frontmostPID: apps.first?.pid, spaces: spaces, currentSpaceIDs: [1])
+        return (snapshot, images, wallpapers)
+    }
+
+    private static func fakeWallpaperImage(top: NSColor, bottom: NSColor) -> CGImage? {
+        let w = 400
+        let h = 250
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let colors = [top.cgColor, bottom.cgColor] as CFArray
+        if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!, colors: colors, locations: [0, 1]) {
+            ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: CGFloat(h)), end: CGPoint(x: 0, y: 0), options: [])
+        }
+        // 地平线山脊剪影，模拟壁纸层次。
+        ctx.setFillColor(NSColor(srgbRed: 0.56, green: 0.38, blue: 0.22, alpha: 0.72).cgColor)
+        ctx.beginPath()
+        ctx.move(to: CGPoint(x: 0, y: 0))
+        ctx.addLine(to: CGPoint(x: 0, y: 78))
+        ctx.addQuadCurve(to: CGPoint(x: 210, y: 86), control: CGPoint(x: 110, y: 120))
+        ctx.addQuadCurve(to: CGPoint(x: 400, y: 62), control: CGPoint(x: 310, y: 42))
+        ctx.addLine(to: CGPoint(x: 400, y: 0))
+        ctx.closePath()
+        ctx.fillPath()
+        return ctx.makeImage()
     }
 
     private static func syntheticTabs(pid: pid_t) -> BrowserTabsSnapshot {

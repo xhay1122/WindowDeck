@@ -174,6 +174,14 @@ public enum DeckAspectMode: String, Codable, Sendable, CaseIterable {
     case fillTop
 }
 
+/// 点击顶部多桌面缩略图时的行为。
+public enum SpaceClickAction: String, Codable, Sendable, CaseIterable {
+    /// 直接切换到目标桌面并收起覆盖层（悬停可点筛选按钮或按 ⌥+点击 / ⌥+1-9 筛选）。
+    case switchSpace
+    /// 首次点击在下方筛选展示该桌面的窗口，再次点击切换到目标桌面。
+    case filterThenSwitch
+}
+
 public struct DeckSettings: Codable, Sendable, Equatable {
     public static let contentPeekRange: ClosedRange<Double> = 0...120
     public static let maxStackDepthRange: ClosedRange<Int> = 1...8
@@ -186,6 +194,12 @@ public struct DeckSettings: Codable, Sendable, Equatable {
     public var expandOnHover: Bool = true
     /// 竖屏与异形窗口的展示方式。
     public var aspectMode: DeckAspectMode = .smartFit
+    /// 在牌堆顶部常驻显示类似系统调度中心的多桌面条（含新建桌面入口）。
+    public var showSpacesBar: Bool = true
+    /// 打开牌堆视图时默认展示的桌面范围（默认仅当前桌面，贴近系统调度中心）。
+    public var defaultSpaceScope: DeckSpaceScope = .currentSpace
+    /// 点击顶部桌面缩略图时的行为。
+    public var spaceClickAction: SpaceClickAction = .switchSpace
 
     public init() {}
 
@@ -197,6 +211,9 @@ public struct DeckSettings: Codable, Sendable, Equatable {
         showAppsWithoutWindows = c.value(.showAppsWithoutWindows, default: d.showAppsWithoutWindows)
         expandOnHover = c.value(.expandOnHover, default: d.expandOnHover)
         aspectMode = c.value(.aspectMode, default: d.aspectMode)
+        showSpacesBar = c.value(.showSpacesBar, default: d.showSpacesBar)
+        defaultSpaceScope = c.value(.defaultSpaceScope, default: d.defaultSpaceScope)
+        spaceClickAction = c.value(.spaceClickAction, default: d.spaceClickAction)
     }
 }
 

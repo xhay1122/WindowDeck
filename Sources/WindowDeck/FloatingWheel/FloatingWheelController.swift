@@ -7,6 +7,22 @@ import WindowDeckCore
 @MainActor
 final class FloatingWheelController: FloatingWheelViewDelegate {
     private final class OrbInstance {
+        struct SlotKey: Equatable {
+            let pid: pid_t
+            let windowCount: Int
+            let isFrontmost: Bool
+        }
+
+        struct RenderKey: Equatable {
+            let slots: [SlotKey]
+            let pageIndex: Int
+            let pageCount: Int
+            let totalAppCount: Int
+            let wheelDiameter: CGFloat
+            let panelFrame: CGRect
+            let idleOpacity: Double
+        }
+
         var screen: NSScreen
         var displayID: CGDirectDisplayID
         let panel: FloatingWheelPanel
@@ -17,6 +33,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         var pageIndex = 0
         var hasRenderedInitial = false
         var transitionGeneration: UInt64 = 0
+        var lastRenderKey: RenderKey?
 
         init(
             screen: NSScreen,
@@ -122,6 +139,11 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         refreshAllOrbs(animated: true)
     }
 
+    func syncAfterOverlayDismiss() {
+        guard wheelSettings.enabled else { return }
+        refreshAllOrbs(animated: false)
+    }
+
     func screensDidChange() {
         guard wheelSettings.enabled else { return }
         syncConfiguration(forceRebuild: true)
@@ -223,7 +245,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
     }
 
     private func refreshAllOrbs(animated: Bool) {
-        let snapshot = catalog.snapshot()
+        let snapshot = catalog.snapshot(includeSpaces: false)
         let assignments = screenWindowAssignments(snapshot: snapshot)
         for orb in orbs {
             applySnapshot(snapshot, assignments: assignments, to: orb, animated: animated, pageTransitionDirection: 0)
@@ -231,7 +253,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
     }
 
     private func refreshOrb(_ orb: OrbInstance, animated: Bool, pageTransitionDirection: Int = 0) {
-        let snapshot = catalog.snapshot()
+        let snapshot = catalog.snapshot(includeSpaces: false)
         let assignments = screenWindowAssignments(snapshot: snapshot)
         applySnapshot(snapshot, assignments: assignments, to: orb, animated: animated, pageTransitionDirection: pageTransitionDirection)
     }
@@ -290,6 +312,26 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
             panelSize: page.panelSize,
             in: orb.screen.visibleFrame
         )
+
+        let renderKey = OrbInstance.RenderKey(
+            slots: page.slots.map {
+                OrbInstance.SlotKey(
+                    pid: $0.item.app.pid,
+                    windowCount: $0.item.windows.count,
+                    isFrontmost: $0.item.isFrontmost
+                )
+            },
+            pageIndex: page.pageIndex,
+            pageCount: page.pageCount,
+            totalAppCount: page.totalAppCount,
+            wheelDiameter: page.wheelDiameter,
+            panelFrame: targetPanelFrame,
+            idleOpacity: wheelSettings.idleOpacity
+        )
+        if wasRenderedInitial, pageTransitionDirection == 0, orb.lastRenderKey == renderKey {
+            return
+        }
+        orb.lastRenderKey = renderKey
 
         orb.transitionGeneration &+= 1
         let gen = orb.transitionGeneration
@@ -879,6 +921,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
             }
         }
         // 跨屏拖动结束时平滑更新该屏对应的应用图标。
+        orb.lastRenderKey = nil
         refreshOrb(orb, animated: true)
     }
 

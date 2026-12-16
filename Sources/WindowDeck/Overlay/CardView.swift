@@ -84,6 +84,12 @@ final class ThumbnailView: NSView {
     var hasImage: Bool { image != nil }
 
     func set(image: CGImage?, icon: NSImage?, animated: Bool) {
+        if let image, self.image === image {
+            return
+        }
+        if image == nil, self.image == nil, iconLayer.contents != nil {
+            return
+        }
         if animated, imageLayer.contents != nil {
             let fade = CATransition()
             fade.type = .fade
@@ -222,6 +228,31 @@ final class CardView: NSView {
         didSet { updateThumbnailMode() }
     }
 
+    private struct ContentKey: Equatable {
+        let title: FormattedTitle
+        let appName: String
+        let isHidden: Bool
+        let isUnresponsive: Bool
+        let isMinimized: Bool
+        let isFullscreen: Bool
+        let isOnCurrentSpace: Bool
+        let capabilities: WindowCapabilities
+        let style: CardStyle
+        let titleStyle: TitleStyle
+        let trafficLights: TrafficLightSettings
+    }
+
+    private struct TitleLayoutKey: Equatable {
+        let title: FormattedTitle
+        let appName: String
+        let width: Int
+        let height: Int
+        let alignment: Int
+        let style: CardStyle
+        let titleStyle: TitleStyle
+        let isDark: Bool
+    }
+
     private let thumbnail = ThumbnailView()
     private let band = NSView()
     private let titleLabel = NSTextField(labelWithString: "")
@@ -229,6 +260,8 @@ final class CardView: NSView {
     private var badges: [BadgeView] = []
     private(set) var isTitleTruncated = false
     private var closeArmedUntil: Date?
+    private var lastContentKey: ContentKey?
+    private var lastTitleLayoutKey: TitleLayoutKey?
 
     var isHovered = false { didSet { if isHovered != oldValue { updateState() } } }
     var isSelected = false { didSet { if isSelected != oldValue { updateState() } } }
@@ -283,6 +316,7 @@ final class CardView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         titleLabel.shadow = OverlayColors.shadow(for: self)
+        lastTitleLayoutKey = nil
         needsLayout = true
         updateState()
     }
@@ -292,6 +326,24 @@ final class CardView: NSView {
         self.app = app
         self.title = title
         self.settings = settings
+        let key = ContentKey(
+            title: title,
+            appName: app.name,
+            isHidden: app.isHidden,
+            isUnresponsive: app.isUnresponsive,
+            isMinimized: window.isMinimized,
+            isFullscreen: window.isFullscreen,
+            isOnCurrentSpace: window.isOnCurrentSpace,
+            capabilities: window.capabilities,
+            style: style,
+            titleStyle: settings.titleStyle,
+            trafficLights: settings.trafficLights
+        )
+        if key == lastContentKey {
+            updateThumbnailMode()
+            return
+        }
+        lastContentKey = key
         if style != self.style {
             self.style = style
             if style == .row { thumbnail.removeFromSuperview() } else if thumbnail.superview == nil { addSubview(thumbnail, positioned: .below, relativeTo: band) }
@@ -333,7 +385,7 @@ final class CardView: NSView {
     }
 
     func setThumbnail(_ image: CGImage?, animated: Bool) {
-        let icon = image == nil ? NSRunningApplication(processIdentifier: app.pid)?.icon : nil
+        let icon = image == nil ? AppIconCache.shared.icon(for: app.pid) : nil
         thumbnail.set(image: image, icon: icon, animated: animated)
     }
 
@@ -396,6 +448,20 @@ final class CardView: NSView {
 
     private func layoutTitle(in rect: NSRect, alignment: NSTextAlignment) {
         let style = settings.titleStyle
+        let key = TitleLayoutKey(
+            title: title,
+            appName: app.name,
+            width: Int(rect.width.rounded()),
+            height: Int(rect.height.rounded()),
+            alignment: alignment.rawValue,
+            style: self.style,
+            titleStyle: style,
+            isDark: effectiveAppearance.isDark
+        )
+        if key == lastTitleLayoutKey {
+            return
+        }
+        lastTitleLayoutKey = key
         let prefix = style.showAppNamePrefix ? app.name : nil
         let result = TitleRenderer.render(title, appPrefix: prefix, style: style, width: rect.width - 4, alignment: alignment)
         isTitleTruncated = result.isTruncated

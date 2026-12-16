@@ -363,6 +363,25 @@ private struct DeckSettingsView: View {
                 Text("影响牌堆中竖屏（如 iPhone 镜像）或极宽窗口的展示：居中完整保持所有卡片外框统一并完整显示画面；还原比例按窗口真实比例调整卡片宽高；裁切填满始终从顶部裁切铺满卡片。")
                     .foregroundStyle(.secondary)
             }
+            Section {
+                Picker("默认显示窗口", selection: $store.settings.deck.defaultSpaceScope) {
+                    Text("仅当前桌面").tag(DeckSpaceScope.currentSpace)
+                    Text("全部桌面").tag(DeckSpaceScope.allSpaces)
+                }
+                .pickerStyle(.segmented)
+                .disabled(!store.settings.showWindowsFromOtherSpaces)
+                Toggle("顶部显示多桌面条", isOn: $store.settings.deck.showSpacesBar)
+                Picker("点击桌面缩略图", selection: $store.settings.deck.spaceClickAction) {
+                    Text("切换系统桌面").tag(SpaceClickAction.switchSpace)
+                    Text("先筛选窗口，再点切换").tag(SpaceClickAction.filterThenSwitch)
+                }
+                .disabled(!store.settings.deck.showSpacesBar)
+            } header: {
+                Text("多桌面")
+            } footer: {
+                Text("默认仅显示当前桌面的窗口，按 0 可在当前桌面与全部桌面间切换。顶部多桌面条常驻显示各桌面的实时预览（壁纸、窗口布局与全屏应用）以及「新建桌面」入口；按 1–9 切换或筛选桌面，⌥+1–9 筛选指定桌面，⌃← / ⌃→ 切换相邻桌面，⌘N 新建桌面。")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }
@@ -503,6 +522,9 @@ private struct FilterSettingsView: View {
                 Toggle("显示已收起的窗口", isOn: $store.settings.showMinimized)
                 Toggle("显示已隐藏应用的窗口", isOn: $store.settings.showHiddenApps)
                 Toggle("显示其他桌面的窗口", isOn: $store.settings.showWindowsFromOtherSpaces)
+                Text("关闭后，牌堆与当前应用视图将只显示当前桌面的窗口（不影响顶部多桌面条的预览与切换）。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Toggle("包含菜单栏工具类应用的窗口", isOn: $store.settings.includeAccessoryApps)
                 Picker("多显示器", selection: $store.settings.multiDisplay) {
                     Text("每块屏幕显示本屏窗口").tag(MultiDisplayMode.perScreen)

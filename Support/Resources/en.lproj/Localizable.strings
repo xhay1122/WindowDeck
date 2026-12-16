@@ -278,3 +278,27 @@
 "每页最多显示 %lld 个应用" = "Max %lld apps per page";
 "如果悬浮球被拖到角落或拔掉外接显示器后位置不合适，可以恢复默认位置。" = "Reset if the orb was dragged into a corner or became hard to reach after disconnecting a display.";
 "重置悬浮球位置" = "Reset Orb Position";
+
+/* MARK: Multi-desktop (Spaces) */
+"桌面 %lld" = "Desktop %lld";
+"仅显示此桌面的窗口" = "Only show windows on this desktop";
+"取消筛选" = "Clear filter";
+"显示全部桌面" = "Show all desktops";
+"显示全部桌面 (0)" = "Show All Desktops (0)";
+"全部桌面 · 仅当前桌面 (0)" = "All Desktops · Current Only (0)";
+"仅显示当前桌面 (0)" = "Current Desktop Only (0)";
+"仅显示「%@」 · 全部桌面 (0)" = "Showing “%@” only · All Desktops (0)";
+"仅显示「%@」 · 返回当前桌面 (0)" = "Showing “%@” only · Current Desktop (0)";
+"多桌面" = "Desktops (Spaces)";
+"默认显示窗口" = "Default windows";
+"仅当前桌面" = "Current Desktop";
+"全部桌面" = "All Desktops";
+"顶部显示多桌面条" = "Show Spaces bar at top";
+"点击桌面缩略图" = "Clicking a desktop thumbnail";
+"切换系统桌面" = "Switch desktop";
+"先筛选窗口，再点切换" = "Filter windows first, click again to switch";
+"新建桌面" = "New Desktop";
+"新建桌面 (⌘N)" = "New Desktop (⌘N)";
+"未能新建桌面：可能已达系统上限或调度中心未响应" = "Couldn’t create a new desktop: system limit may be reached or Mission Control didn’t respond";
+"默认仅显示当前桌面的窗口，按 0 可在当前桌面与全部桌面间切换。顶部多桌面条常驻显示各桌面的实时预览（壁纸、窗口布局与全屏应用）以及「新建桌面」入口；按 1–9 切换或筛选桌面，⌥+1–9 筛选指定桌面，⌃← / ⌃→ 切换相邻桌面，⌘N 新建桌面。" = "By default, only windows on the current desktop are shown; press 0 to toggle all desktops. The top Spaces bar always shows live previews (wallpaper, window layout, full-screen apps) with a “+” button on the far right to create a desktop. Press 1–9 to switch or filter, ⌥+1–9 to filter a desktop, ⌃← / ⌃→ for adjacent desktops, and ⌘N to create one.";
+"关闭后，牌堆与当前应用视图将只显示当前桌面的窗口（不影响顶部多桌面条的预览与切换）。" = "When off, both Deck and Current App views show only the current desktop’s windows (the top Spaces bar previews and switching still work).";

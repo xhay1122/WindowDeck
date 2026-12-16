@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let capabilities = CapabilityRegistry.probe()
     let thumbnails = ThumbnailService()
     let tabPreviews = BrowserTabPreviewService()
+    let wallpapers = WallpaperService()
     let gesture = GestureService()
     private(set) var hotkeys: HotkeyService!
     private(set) var catalog: WindowCatalog!
@@ -28,15 +29,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotkeys = HotkeyService()
         catalog = WindowCatalog(settingsStore: settingsStore, capabilities: capabilities)
         tabPreviews.attach(thumbnails: thumbnails, catalog: catalog)
-        overlay = OverlayController(catalog: catalog, thumbnails: thumbnails, tabPreviews: tabPreviews, settingsStore: settingsStore)
+        overlay = OverlayController(catalog: catalog, thumbnails: thumbnails, tabPreviews: tabPreviews, wallpapers: wallpapers, settingsStore: settingsStore)
         floatingWheel = FloatingWheelController(catalog: catalog, settingsStore: settingsStore)
         menuBar = MenuBarController(app: self)
+
+        wallpapers.onUpdate = { [weak self] in
+            self?.overlay.wallpapersDidChange()
+        }
+        overlay.onDismiss = { [weak self] in
+            self?.floatingWheel.syncAfterOverlayDismiss()
+        }
 
         settingsStore.observe { [weak self] new, old in
             self?.settingsDidChange(new, old: old)
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.wallpapers.invalidate()
                 self?.overlay.screensDidChange()
                 self?.floatingWheel.screensDidChange()
             }
@@ -99,14 +108,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.overlay.tabPreviewUpdated(key)
         }
 
-        catalog.onChange = { [weak self] in
-            self?.overlay.catalogDidChange()
-            self?.floatingWheel.catalogDidChange()
+        catalog.onChange = { [weak self] reason in
+            guard let self else { return }
+            self.overlay.catalogDidChange(reason: reason)
+            // 覆盖层打开期间悬浮球位于全屏覆盖层下方不可见，跳过中途刷新并在覆盖层收起时同步。
+            if !self.overlay.isVisible {
+                self.floatingWheel.catalogDidChange()
+            }
         }
         catalog.onWindowLostFocus = { [weak self] window in
             guard let self, self.settingsStore.settings.showThumbnails else { return }
-            self.thumbnails.prewarm(window)
             let bundleID = NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier
+            if self.catalog.isInSpaceTransition {
+                // 切桌面动画期间延后 GPU 截图预热，避免与系统横向滑动抢占 WindowServer 合成。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.settingsStore.settings.showThumbnails else { return }
+                        self.thumbnails.prewarm(window)
+                        self.tabPreviews.noteBrowserWindowLostFocus(window, bundleID: bundleID)
+                    }
+                }
+                return
+            }
+            self.thumbnails.prewarm(window)
             self.tabPreviews.noteBrowserWindowLostFocus(window, bundleID: bundleID)
         }
         catalog.onWindowTitleChanged = { [weak self] window, bundleID in
@@ -114,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         catalog.onAppUntracked = { [weak self] pid in
             self?.tabPreviews.forget(pid: pid)
+            AppIconCache.shared.remove(pid: pid)
         }
         catalog.start()
 
@@ -134,6 +159,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard settingsStore.settings.showThumbnails else { return }
         let snapshot = catalog.snapshot()
         thumbnails.refresh(snapshot.apps.flatMap { snapshot.windows(of: $0) })
+        wallpapers.refresh(
+            spaces: snapshot.spaces,
+            screens: NSScreen.screens,
+            thumbnails: thumbnails,
+            capturePerSpace: true
+        )
     }
 
     private func settingsDidChange(_ new: AppSettings, old: AppSettings) {
@@ -154,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if new.excludedBundleIDs != old.excludedBundleIDs || new.includeAccessoryApps != old.includeAccessoryApps {
             catalog.syncTrackedApps()
         }
-        if new.showWindowsFromOtherSpaces != old.showWindowsFromOtherSpaces {
+        if new.showWindowsFromOtherSpaces != old.showWindowsFromOtherSpaces || new.deck.showSpacesBar != old.deck.showSpacesBar {
             catalog.refreshAll()
         }
         if new.launchAtLogin != old.launchAtLogin {

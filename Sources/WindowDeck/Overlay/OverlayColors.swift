@@ -141,6 +141,75 @@ enum OverlayColors {
         dynamic(dark: NSColor.white.withAlphaComponent(0.10), light: NSColor.black.withAlphaComponent(0.08))
     }
 
+    // MARK: 顶部多桌面条（仿系统调度中心）
+
+    /// 多桌面条顶部磨砂底衬，区分于下方牌堆区域。
+    static var spacesBarBackdrop: NSColor {
+        dynamic(dark: NSColor(white: 0.08, alpha: 0.44), light: NSColor(white: 0.94, alpha: 0.52))
+    }
+
+    /// 多桌面条底部 1px 分隔线。
+    static var spacesBarSeparator: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.12), light: NSColor.black.withAlphaComponent(0.12))
+    }
+
+    /// 桌面缩略图在无壁纸时的默认背景底色与渐变起止色。
+    static var spaceFallbackTop: NSColor {
+        dynamic(dark: NSColor(srgbRed: 0.16, green: 0.24, blue: 0.36, alpha: 1), light: NSColor(srgbRed: 0.68, green: 0.80, blue: 0.94, alpha: 1))
+    }
+
+    static var spaceFallbackBottom: NSColor {
+        dynamic(dark: NSColor(srgbRed: 0.10, green: 0.15, blue: 0.24, alpha: 1), light: NSColor(srgbRed: 0.48, green: 0.64, blue: 0.84, alpha: 1))
+    }
+
+    /// 桌面缩略图内微缩窗口占位色（仅标题模式或未截图时）。
+    static var spaceMiniWindowBody: NSColor {
+        dynamic(dark: NSColor(white: 0.20, alpha: 0.94), light: NSColor(white: 0.97, alpha: 0.96))
+    }
+
+    static var spaceMiniWindowTitleBar: NSColor {
+        dynamic(dark: NSColor(white: 0.30, alpha: 0.96), light: NSColor(white: 0.87, alpha: 0.98))
+    }
+
+    static var spaceMiniWindowBorder: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.18), light: NSColor.black.withAlphaComponent(0.22))
+    }
+
+    /// 桌面缩略图常态 / 悬停边框。
+    static var spaceIdleBorder: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.20), light: NSColor.black.withAlphaComponent(0.18))
+    }
+
+    static var spaceHoverBorder: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.75), light: NSColor.black.withAlphaComponent(0.45))
+    }
+
+    /// 桌面缩略图上的筛选复位胶囊与辅助按钮底色。
+    static var spaceChipBackground: NSColor {
+        dynamic(dark: NSColor(white: 0.14, alpha: 0.78), light: NSColor.white.withAlphaComponent(0.84))
+    }
+
+    static var spaceChipHoverBackground: NSColor {
+        dynamic(dark: NSColor(white: 0.22, alpha: 0.88), light: NSColor.white.withAlphaComponent(0.95))
+    }
+
+    static var spaceChipBorder: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.18), light: NSColor.black.withAlphaComponent(0.14))
+    }
+
+    /// 顶部多桌面条末尾"+ 新建桌面"入口按钮的常态 / 悬停底色与边框。
+    static var spaceAddBackground: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.08), light: NSColor.black.withAlphaComponent(0.06))
+    }
+
+    static var spaceAddHoverBackground: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.16), light: NSColor.black.withAlphaComponent(0.12))
+    }
+
+    static var spaceAddBorder: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.22), light: NSColor.black.withAlphaComponent(0.18))
+    }
+
     /// 覆盖层文字阴影。阴影在图层上是静态 CGColor，外观变化后需要重新生成。
     @MainActor
     static func shadow(for view: NSView) -> NSShadow {
