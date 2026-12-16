@@ -51,6 +51,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let wheel = item("显示桌面悬浮球", #selector(toggleFloatingWheel))
         wheel.state = settings.floatingWheel.enabled ? .on : .off
         menu.addItem(wheel)
+        let mcCompanion = item("原生调度中心排序清单", #selector(toggleMissionControlCompanion))
+        mcCompanion.state = settings.missionControlCompanion.enabled ? .on : .off
+        menu.addItem(mcCompanion)
         menu.addItem(.separator())
 
         if settings.gesture.enabled, app.capabilities.gesture {
@@ -105,6 +108,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func toggleFloatingWheel() { app?.toggleFloatingWheel() }
+    @objc private func toggleMissionControlCompanion() { app?.toggleMissionControlCompanion() }
 
     @objc private func togglePause() { app?.toggleGesturePaused() }
     @objc private func openTrackpad() { PermissionService.openTrackpadSettings() }

@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var catalog: WindowCatalog!
     private(set) var overlay: OverlayController!
     private(set) var floatingWheel: FloatingWheelController!
+    private(set) var missionControlCompanion: MissionControlCompanionController!
 
     private var menuBar: MenuBarController!
     private var settingsWindow: SettingsWindowController?
@@ -32,13 +33,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tabPreviews.attach(thumbnails: thumbnails, catalog: catalog)
         overlay = OverlayController(catalog: catalog, thumbnails: thumbnails, tabPreviews: tabPreviews, wallpapers: wallpapers, settingsStore: settingsStore)
         floatingWheel = FloatingWheelController(catalog: catalog, settingsStore: settingsStore)
+        missionControlCompanion = MissionControlCompanionController(catalog: catalog, settingsStore: settingsStore)
         menuBar = MenuBarController(app: self)
 
         wallpapers.onUpdate = { [weak self] in
             self?.overlay.wallpapersDidChange()
         }
+        overlay.onPresent = { [weak self] in
+            self?.missionControlCompanion.noteOverlayVisible(true)
+        }
         overlay.onDismiss = { [weak self] in
             self?.floatingWheel.syncAfterOverlayDismiss()
+            self?.missionControlCompanion.noteOverlayVisible(false)
         }
 
         settingsStore.observe { [weak self] new, old in
@@ -49,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.wallpapers.invalidate()
                 self?.overlay.screensDidChange()
                 self?.floatingWheel.screensDidChange()
+                self?.missionControlCompanion.screensDidChange()
             }
         }
 
@@ -177,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         gesture.configure(settings.gesture)
         floatingWheel.start()
+        missionControlCompanion.start()
 
         // 预热缩略图缓存，保证第一次打开就有内容。
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -227,6 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.refresh()
         overlay.catalogDidChange()
         floatingWheel.settingsDidChange()
+        missionControlCompanion.settingsDidChange()
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
@@ -248,6 +257,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func toggleFloatingWheel() {
         settingsStore.update { $0.floatingWheel.enabled.toggle() }
+    }
+
+    func toggleMissionControlCompanion() {
+        settingsStore.update { $0.missionControlCompanion.enabled.toggle() }
     }
 
     func toggleGesturePaused() {

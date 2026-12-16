@@ -40,6 +40,7 @@ final class OverlayController: OverlayContentDelegate {
         case dismissing
     }
 
+    var onPresent: (() -> Void)?
     var onDismiss: (() -> Void)?
 
     private var state: State = .hidden
@@ -165,6 +166,7 @@ final class OverlayController: OverlayContentDelegate {
             panel.makeFirstResponder(keyContent)
         }
         state = .presenting(mode)
+        onPresent?()
         Log.overlay.info("present \(mode == .deck ? "deck" : "expose", privacy: .public), \(snapshot.windows.count) windows, \(snapshot.spaces.count) spaces")
 
         // 刷新桌面壁纸（无需屏幕录制也能读取壁纸文件）与窗口缩略图（同时为牌堆提供预模糊壁纸底衬）。

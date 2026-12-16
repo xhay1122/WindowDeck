@@ -237,6 +237,7 @@ enum DevTools {
             render("deck-bar", mode: .deck)
             render("expose-bar", mode: .expose)
             renderFloatingWheelShowcase(dark: isDark, to: dir.appendingPathComponent(isDark ? "floating-wheel.png" : "floating-wheel-light.png"))
+            renderMissionControlCompanionShowcase(dark: isDark, to: dir.appendingPathComponent(isDark ? "mc-companion.png" : "mc-companion-light.png"))
         }
     }
 
@@ -378,6 +379,112 @@ enum DevTools {
         popover.frame = CGRect(x: 560, y: 445, width: popSize.width, height: popSize.height)
         popover.setPreviewState(hoveredRowIndex: 1, closeHovered: true)
         canvas.addSubview(popover)
+
+        canvas.layoutSubtreeIfNeeded()
+        canvas.displayIfNeeded()
+        write(view: canvas, dark: dark, scale: 2, to: url)
+        print("rendered \(url.lastPathComponent)")
+    }
+
+    /// 离屏渲染原生调度中心伴随排序清单（左：悬停 VS Code 多窗口堆叠模式；右：侧边常驻含多应用切换条模式）。
+    private static func renderMissionControlCompanionShowcase(dark: Bool, to url: URL) {
+        let canvasSize = CGSize(width: 820, height: 620)
+        let canvas = FlippedPreviewCanvas(frame: CGRect(origin: .zero, size: canvasSize))
+        canvas.wantsLayer = true
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: canvasSize), styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = canvas
+
+        func badgeIcon(color: NSColor, glyph: String) -> NSImage {
+            NSImage(size: NSSize(width: 64, height: 64), flipped: false) { r in
+                let inset = r.insetBy(dx: 4, dy: 4)
+                color.setFill()
+                NSBezierPath(roundedRect: inset, xRadius: 14, yRadius: 14).fill()
+                let attr = NSAttributedString(
+                    string: glyph,
+                    attributes: [.font: NSFont.systemFont(ofSize: 28, weight: .bold), .foregroundColor: NSColor.white]
+                )
+                let sz = attr.size()
+                attr.draw(at: NSPoint(x: inset.midX - sz.width / 2, y: inset.midY - sz.height / 2))
+                return true
+            }
+        }
+
+        let now = Date()
+        let rawVSCode: [MissionControlRawWindow] = [
+            .init(windowID: 101, displayID: 2, bundleID: "com.microsoft.VSCode", spaceID: 101, appName: "Code", pid: 10,
+                  title: "DeckLayout.swift — WindowDeck", mcFrameAX: CGRect(x: 120, y: 200, width: 800, height: 500),
+                  lastFocusedAt: now, zOrderIndex: 0),
+            .init(windowID: 102, displayID: 2, bundleID: "com.microsoft.VSCode", spaceID: 101, appName: "Code", pid: 10,
+                  title: "types.rs — sample-service", mcFrameAX: CGRect(x: 150, y: 220, width: 800, height: 500),
+                  lastFocusedAt: now.addingTimeInterval(-20), zOrderIndex: 1),
+            .init(windowID: 103, displayID: 2, bundleID: "com.microsoft.VSCode", spaceID: 101, appName: "Code", pid: 10,
+                  title: "verify.py — analytics-cli", mcFrameAX: CGRect(x: 180, y: 240, width: 800, height: 500),
+                  lastFocusedAt: now.addingTimeInterval(-60), zOrderIndex: 2),
+            .init(windowID: 104, displayID: 2, bundleID: "com.microsoft.VSCode", spaceID: 101, appName: "Code", pid: 10,
+                  title: "Git: 更改 (0 文件) — feature-search", mcFrameAX: CGRect(x: 200, y: 250, width: 800, height: 500),
+                  lastFocusedAt: now.addingTimeInterval(-120), zOrderIndex: 3),
+            .init(windowID: 105, displayID: 2, bundleID: "com.microsoft.VSCode", spaceID: 101, appName: "Code", pid: 10,
+                  title: "Preview README.md — docs-site", mcFrameAX: CGRect(x: 220, y: 260, width: 800, height: 500),
+                  lastFocusedAt: now.addingTimeInterval(-180), zOrderIndex: 4),
+            .init(windowID: 106, displayID: 2, bundleID: "com.microsoft.VSCode", spaceID: 101, appName: "Code", pid: 10,
+                  title: "欢迎 — sample-cli", mcFrameAX: CGRect(x: 240, y: 270, width: 800, height: 500),
+                  lastFocusedAt: now.addingTimeInterval(-240), zOrderIndex: 5),
+            .init(windowID: 107, displayID: 2, bundleID: "com.microsoft.VSCode", spaceID: 101, appName: "Code", pid: 10,
+                  title: "server.ts — ExampleService [SSH: devbox.example.com]", mcFrameAX: CGRect(x: 260, y: 280, width: 800, height: 500),
+                  lastFocusedAt: now.addingTimeInterval(-300), zOrderIndex: 6),
+        ]
+        let rawSafari: [MissionControlRawWindow] = [
+            .init(windowID: 201, displayID: 2, bundleID: "com.apple.Safari", spaceID: 101, appName: "Safari", pid: 20,
+                  title: "Safari", mcFrameAX: CGRect(x: 1200, y: 300, width: 600, height: 420), zOrderIndex: 0),
+            .init(windowID: 202, displayID: 2, bundleID: "com.apple.Safari", spaceID: 101, appName: "Safari", pid: 20,
+                  title: "Design Spec — Overview", mcFrameAX: CGRect(x: 1240, y: 320, width: 600, height: 420), zOrderIndex: 1),
+            .init(windowID: 203, displayID: 2, bundleID: "com.apple.Safari", spaceID: 101, appName: "Safari", pid: 20,
+                  title: "Release Notes — WindowDeck", mcFrameAX: CGRect(x: 1280, y: 340, width: 600, height: 420), zOrderIndex: 2),
+        ]
+
+        let groups = MissionControlCompanionLayout.buildGroups(
+            from: rawVSCode + rawSafari,
+            currentSpaceIDs: [101],
+            minWindowCount: 2,
+            sortOrder: .title,
+            cleanup: TitleCleanup()
+        )
+        let codeIcon = badgeIcon(color: .systemBlue, glyph: "C")
+        let safariIcon = badgeIcon(color: .systemTeal, glyph: "S")
+
+        // 左卡：悬停多窗口堆叠（无应用切换条，按标题 A→Z 排序）
+        let leftView = MissionControlCompanionView(frame: .zero)
+        let leftSize = leftView.configure(
+            group: groups[0],
+            icon: codeIcon,
+            sortOrder: .title,
+            showCloseButton: true
+        )
+        leftView.frame = CGRect(x: 36, y: 40, width: leftSize.width, height: leftSize.height)
+        // 演示联动高亮（左侧正悬停在 sample-service 缩略图上时，右侧列表高亮对应项）
+        leftView.setPreviewState(hoveredRowIndex: nil, closeHovered: false, linkedWindowID: 102)
+        canvas.addSubview(leftView)
+
+        // 右卡：侧边常驻模式（含多应用切换条，按最近使用排序）
+        let recentGroups = MissionControlCompanionLayout.buildGroups(
+            from: rawVSCode + rawSafari,
+            currentSpaceIDs: [101],
+            minWindowCount: 2,
+            sortOrder: .recent,
+            cleanup: TitleCleanup()
+        )
+        let rightView = MissionControlCompanionView(frame: .zero)
+        let rightSize = rightView.configure(
+            group: recentGroups[0],
+            icon: codeIcon,
+            sortOrder: .recent,
+            showCloseButton: true,
+            switcherGroups: [(recentGroups[0], codeIcon), (recentGroups[1], safariIcon)]
+        )
+        rightView.frame = CGRect(x: 426, y: 40, width: rightSize.width, height: rightSize.height)
+        rightView.setPreviewState(hoveredRowIndex: 0, closeHovered: false, sortHovered: true)
+        canvas.addSubview(rightView)
 
         canvas.layoutSubtreeIfNeeded()
         canvas.displayIfNeeded()

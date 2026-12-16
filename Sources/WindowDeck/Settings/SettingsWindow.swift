@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import WindowDeckCore
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, appearance, deck, expose, floatingWheel, trafficLights, filter, diagnostics
+    case general, appearance, missionControl, deck, expose, floatingWheel, trafficLights, filter, diagnostics
 
     var id: String { rawValue }
 
@@ -14,6 +14,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general: String(localized: "通用")
         case .appearance: String(localized: "外观")
+        case .missionControl: String(localized: "调度中心增强")
         case .deck: String(localized: "牌堆")
         case .expose: String(localized: "当前应用")
         case .floatingWheel: String(localized: "悬浮球")
@@ -27,6 +28,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general: "gearshape"
         case .appearance: "paintbrush"
+        case .missionControl: "list.bullet.rectangle"
         case .deck: "rectangle.stack"
         case .expose: "macwindow.on.rectangle"
         case .floatingWheel: "circle.hexagongrid"
@@ -87,6 +89,7 @@ struct SettingsView: View {
                 switch navigation.tab {
                 case .general: GeneralSettings(app: app, store: store)
                 case .appearance: AppearanceSettingsView(store: store)
+                case .missionControl: MissionControlCompanionSettingsView(store: store)
                 case .deck: DeckSettingsView(store: store)
                 case .expose: ExposeSettingsView(store: store)
                 case .floatingWheel: FloatingWheelSettingsView(app: app, store: store)
@@ -413,6 +416,76 @@ private struct ExposeSettingsView: View {
             } footer: {
                 Text("在当前应用视图中按 ⇥ / ⇧⇥ 切换到其他应用的窗口。")
                     .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private struct MissionControlCompanionSettingsView: View {
+    @Bindable var store: SettingsStore
+
+    var body: some View {
+        let grouped = MissionControlCompanionController.isNativeGroupByAppEnabled
+        Form {
+            Section {
+                Toggle("启用原生调度中心排序清单", isOn: $store.settings.missionControlCompanion.enabled)
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: grouped ? "checkmark.circle.fill" : "info.circle.fill")
+                        .foregroundStyle(grouped ? .green : .blue)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(grouped
+                            ? "已检测到系统开启「按应用程序成组窗口」，配合使用效果最佳。"
+                            : "建议在 系统设置 → 桌面与程序坞 → 调度中心 中开启「按应用程序成组窗口」，让同应用窗口自动聚拢成摞。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !grouped {
+                        Button("打开系统设置") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    }
+                }
+            } footer: {
+                Text("保留 macOS 原生调度中心与三指切桌面的完整流畅度；当同一应用（如 VS Code、Chrome）打开多个窗口堆叠在一起时，在旁边浮出清晰排序的窗口清单，点击即可沿系统原生动画直达目标窗口。")
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("触发与排序") {
+                Picker("触发方式", selection: $store.settings.missionControlCompanion.triggerMode) {
+                    Text("悬停多窗口堆叠时展开").tag(MissionControlTriggerMode.onHoverStack)
+                    Text("打开调度中心时自动侧边常驻").tag(MissionControlTriggerMode.alwaysSidebar)
+                }
+                .disabled(!store.settings.missionControlCompanion.enabled)
+
+                Picker("默认排序方式", selection: $store.settings.missionControlCompanion.sortOrder) {
+                    Text("按标题 / 项目名 (A→Z)").tag(MissionControlSortOrder.title)
+                    Text("按最近使用").tag(MissionControlSortOrder.recent)
+                    Text("按屏幕位置").tag(MissionControlSortOrder.spatial)
+                }
+                .disabled(!store.settings.missionControlCompanion.enabled)
+
+                Stepper(
+                    "应用至少有 \(store.settings.missionControlCompanion.minWindowCount) 个窗口时显示",
+                    value: $store.settings.missionControlCompanion.minWindowCount,
+                    in: MissionControlCompanionSettings.minWindowCountRange
+                )
+                .disabled(!store.settings.missionControlCompanion.enabled)
+            }
+
+            Section("界面与位置") {
+                Toggle("悬停行尾显示关闭按钮", isOn: $store.settings.missionControlCompanion.showCloseButton)
+                    .disabled(!store.settings.missionControlCompanion.enabled)
+
+                Picker("偏好停靠位置", selection: $store.settings.missionControlCompanion.preferredSide) {
+                    Text("自动").tag(CompanionPreferredSide.auto)
+                    Text("右侧").tag(CompanionPreferredSide.right)
+                    Text("左侧").tag(CompanionPreferredSide.left)
+                }
+                .pickerStyle(.segmented)
+                .disabled(!store.settings.missionControlCompanion.enabled)
             }
         }
     }

@@ -285,6 +285,64 @@ public struct AppearanceSettings: Codable, Sendable, Equatable {
     }
 }
 
+/// 原生调度中心伴随清单的窗口排序方式。
+public enum MissionControlSortOrder: String, Codable, Sendable, CaseIterable {
+    /// 按提取后的主标题（如编辑器项目名）稳定排序。
+    case title
+    /// 按最近使用顺序（MRU）排序。
+    case recent
+    /// 按调度中心中窗口从上到下、从左到右的位置排序。
+    case spatial
+
+    public var next: MissionControlSortOrder {
+        switch self {
+        case .title: .recent
+        case .recent: .spatial
+        case .spatial: .title
+        }
+    }
+}
+
+/// 原生调度中心伴随清单的触发方式。
+public enum MissionControlTriggerMode: String, Codable, Sendable, CaseIterable {
+    /// 悬停在多窗口应用堆叠上时，在堆叠旁浮出排序清单。
+    case onHoverStack
+    /// 打开系统调度中心后，自动在屏幕侧边显示多窗口应用的排序清单。
+    case alwaysSidebar
+}
+
+/// 伴随清单偏好的停靠侧。
+public enum CompanionPreferredSide: String, Codable, Sendable, CaseIterable {
+    /// 自动选择空间更充裕的一侧。
+    case auto
+    case right
+    case left
+}
+
+public struct MissionControlCompanionSettings: Codable, Sendable, Equatable {
+    public static let minWindowCountRange: ClosedRange<Int> = 2...6
+
+    public var enabled: Bool = true
+    public var triggerMode: MissionControlTriggerMode = .onHoverStack
+    public var sortOrder: MissionControlSortOrder = .title
+    public var minWindowCount: Int = 2
+    public var showCloseButton: Bool = true
+    public var preferredSide: CompanionPreferredSide = .auto
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = MissionControlCompanionSettings()
+        enabled = c.value(.enabled, default: d.enabled)
+        triggerMode = c.value(.triggerMode, default: d.triggerMode)
+        sortOrder = c.value(.sortOrder, default: d.sortOrder)
+        minWindowCount = min(max(c.value(.minWindowCount, default: d.minWindowCount), Self.minWindowCountRange.lowerBound), Self.minWindowCountRange.upperBound)
+        showCloseButton = c.value(.showCloseButton, default: d.showCloseButton)
+        preferredSide = c.value(.preferredSide, default: d.preferredSide)
+    }
+}
+
 public struct AppSettings: Codable, Sendable, Equatable {
     public static let currentSchemaVersion = 1
 
@@ -294,6 +352,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var gesture = GestureSettings()
     public var hotkeys = HotkeySettings()
     public var floatingWheel = FloatingWheelSettings()
+    public var missionControlCompanion = MissionControlCompanionSettings()
 
     // 展示
     /// false = 仅标题模式（F5）。
@@ -331,6 +390,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         gesture = c.value(.gesture, default: d.gesture)
         hotkeys = c.value(.hotkeys, default: d.hotkeys)
         floatingWheel = c.value(.floatingWheel, default: d.floatingWheel)
+        missionControlCompanion = c.value(.missionControlCompanion, default: d.missionControlCompanion)
         showThumbnails = c.value(.showThumbnails, default: d.showThumbnails)
         thumbnailQuality = c.value(.thumbnailQuality, default: d.thumbnailQuality)
         titleStyle = c.value(.titleStyle, default: d.titleStyle)
