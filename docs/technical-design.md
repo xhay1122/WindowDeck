@@ -132,7 +132,7 @@ WindowDeck 采用 **非侵入式增强** 路线：
 
 - 由 `FloatingWheelController`、`FloatingWheelPanel`、`FloatingWheelView`、`FloatingWheelPopoverView` 组成，纯布局与几何计算位于 `WindowDeckCore/Layout/FloatingWheelLayout.swift`。
 - 展示当前屏幕当前活跃桌面打开的应用圆形图标（自动裁除 macOS 应用图标外围透明留白与底部阴影），按应用数自适应直径与花簇排布，支持多页滚轮翻页、自由跨屏拖动或每屏独立模式。
-- 悬停多窗口应用图标时在侧边展开带安全走廊保护的多窗口列表，复用 `TitleFormatter` 标题清洗，支持点击聚焦（`SkyLight.focus` + AX Raise）与行尾 `×` 关闭（顶边锚定防跳动）。
+- 悬停多窗口应用图标时在侧边展开带安全走廊保护的多窗口列表，复用 `TitleFormatter` 标题清洗，支持与调度中心增强一致的三种窗口排序（`title` / `recent` / `spatial`，可在设置页配置或在列表右上角排序胶囊一键循环切换并持久化），以及点击聚焦（`SkyLight.focus` + AX Raise）与行尾 `×` 关闭（顶边锚定防跳动）。
 
 ---
 

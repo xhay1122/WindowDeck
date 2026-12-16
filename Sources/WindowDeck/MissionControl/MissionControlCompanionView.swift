@@ -50,7 +50,7 @@ final class MissionControlCompanionView: NSView {
     private let headerTitle = NSTextField(labelWithString: "")
     private let headerCountPill = CompanionFlippedView()
     private let headerCountLabel = NSTextField(labelWithString: "")
-    private let sortPill = SortPillView()
+    private let sortPill = WindowSortPillView(handlesMouseEvents: false)
 
     // 可选多应用快速切换条（侧边常驻且存在多个多窗口应用时展示）
     private let switcherContainer = CompanionFlippedView()
@@ -713,104 +713,6 @@ final class MissionControlCompanionView: NSView {
 @MainActor
 private final class CompanionFlippedView: NSView {
     override var isFlipped: Bool { true }
-}
-
-@MainActor
-private final class SortPillView: NSView {
-    private let iconView = NSImageView()
-    private let label = NSTextField(labelWithString: "")
-    private var isHovered = false
-    private var isLinkedHighlight = false
-    private var isPressed = false
-    private var sortOrder: MissionControlSortOrder = .title
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.cornerRadius = 12
-        layer?.borderWidth = 0.75
-
-        iconView.wantsLayer = true
-        iconView.imageScaling = .scaleProportionallyDown
-        addSubview(iconView)
-
-        label.font = .systemFont(ofSize: 11.5, weight: .medium)
-        label.usesSingleLineMode = true
-        addSubview(label)
-
-        configure(sortOrder: .title)
-        updateColors()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-
-    func configure(sortOrder: MissionControlSortOrder) {
-        self.sortOrder = sortOrder
-        let symbolName: String
-        let text: String
-        switch sortOrder {
-        case .title:
-            symbolName = "arrow.up.arrow.down"
-            text = String(localized: "按标题")
-        case .recent:
-            symbolName = "clock"
-            text = String(localized: "按最近")
-        case .spatial:
-            symbolName = "square.grid.2x2"
-            text = String(localized: "按位置")
-        }
-        let cfg = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
-        iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: text)?
-            .withSymbolConfiguration(cfg)
-        label.stringValue = text
-        label.sizeToFit()
-        needsLayout = true
-    }
-
-    override var intrinsicContentSize: NSSize {
-        label.sizeToFit()
-        return NSSize(width: ceil(9 + 14 + 4 + label.bounds.width + 10), height: 24)
-    }
-
-    func setHovered(_ hovered: Bool, animated: Bool) {
-        guard isHovered != hovered else { return }
-        isHovered = hovered
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(animated ? 0.10 : 0)
-        updateColors()
-        CATransaction.commit()
-    }
-
-    func setPressed(_ pressed: Bool) {
-        guard isPressed != pressed else { return }
-        isPressed = pressed
-        updateColors()
-    }
-
-    override func layout() {
-        super.layout()
-        iconView.frame = CGRect(x: 9, y: ((bounds.height - 13) / 2).rounded(), width: 13, height: 13)
-        label.sizeToFit()
-        let h = label.bounds.height
-        label.frame = CGRect(
-            x: iconView.frame.maxX + 4,
-            y: ((bounds.height - h) / 2).rounded(),
-            width: label.bounds.width,
-            height: h
-        )
-    }
-
-    func updateColors() {
-        let fill: NSColor = isPressed ? SurfaceColors.wheelSlotPressedFill : (isHovered ? SurfaceColors.rowSelected : SurfaceColors.cardPill)
-        layer?.backgroundColor = resolvedCGColor(fill)
-        layer?.borderColor = resolvedCGColor((isHovered || isPressed) ? SurfaceColors.hoverBorder : SurfaceColors.idleBorder)
-        let fg = SurfaceColors.text(alpha: (isHovered || isPressed) ? 0.98 : 0.78)
-        iconView.contentTintColor = fg
-        label.textColor = fg
-    }
 }
 
 @MainActor

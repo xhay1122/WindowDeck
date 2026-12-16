@@ -11,6 +11,7 @@ struct FloatingWheelTests {
         #expect(decoded.floatingWheel.enabled == true)
         #expect(decoded.floatingWheel.multiDisplay == .singleDraggable)
         #expect(decoded.floatingWheel.expandMultiWindowApps == true)
+        #expect(decoded.floatingWheel.sortOrder == .title)
         #expect(decoded.floatingWheel.idleOpacity == 0.42)
         #expect(decoded.floatingWheel.maxItems == 8)
     }
@@ -21,6 +22,7 @@ struct FloatingWheelTests {
           "floatingWheel": {
             "enabled": false,
             "multiDisplay": "perScreen",
+            "sortOrder": "spatial",
             "idleOpacity": 0.01,
             "maxItems": 99
           }
@@ -29,8 +31,13 @@ struct FloatingWheelTests {
         let decoded = try SettingsCodec.decode(json)
         #expect(decoded.floatingWheel.enabled == false)
         #expect(decoded.floatingWheel.multiDisplay == .perScreen)
+        #expect(decoded.floatingWheel.sortOrder == .spatial)
         #expect(decoded.floatingWheel.idleOpacity == FloatingWheelSettings.idleOpacityRange.lowerBound)
         #expect(decoded.floatingWheel.maxItems == FloatingWheelSettings.maxItemsRange.upperBound)
+
+        let invalidSortJSON = Data(#"{"floatingWheel":{"sortOrder":"bogus"}}"#.utf8)
+        let fallback = try SettingsCodec.decode(invalidSortJSON)
+        #expect(fallback.floatingWheel.sortOrder == .title)
     }
 
     @Test func itemsFilterByScreenAndCurrentSpace() {
@@ -253,5 +260,68 @@ struct FloatingWheelTests {
         )
         #expect(grown.minY >= visible.minY + 8)
         #expect(grown.maxY <= visible.maxY - 8)
+    }
+
+    @Test func popoverWindowsSortByTitleRecentAndSpatialWhilePreservingPrimaryActive() {
+        let now = Date()
+        let wWindowDeck = WindowInfo(
+            id: 101,
+            pid: 10,
+            title: "FloatingWheelPopoverView.swift — WindowDeck",
+            frame: CGRect(x: 680, y: 120, width: 900, height: 600),
+            lastFocusedAt: now
+        )
+        let wSample = WindowInfo(
+            id: 102,
+            pid: 10,
+            title: "types.rs — sample-service",
+            frame: CGRect(x: 120, y: 140, width: 800, height: 600),
+            lastFocusedAt: now.addingTimeInterval(-15)
+        )
+        let wAnalytics = WindowInfo(
+            id: 103,
+            pid: 10,
+            title: "main.py — analytics-cli",
+            frame: CGRect(x: 100, y: 520, width: 800, height: 500),
+            lastFocusedAt: now.addingTimeInterval(-40)
+        )
+        let wMinimized = WindowInfo(
+            id: 104,
+            pid: 10,
+            title: "README.md — beta-docs",
+            frame: CGRect(x: 20, y: 20, width: 700, height: 500),
+            isMinimized: true,
+            lastFocusedAt: now.addingTimeInterval(-5)
+        )
+        let app = AppInfo(
+            pid: 10,
+            bundleID: "com.microsoft.VSCode",
+            name: "Code",
+            windowIDs: [101, 104, 102, 103]
+        )
+        let item = FloatingWheelAppItem(
+            app: app,
+            windows: [wWindowDeck, wMinimized, wSample, wAnalytics],
+            isFrontmost: true
+        )
+
+        // 1. 按标题 / 项目名 (A→Z)：按提取后的项目名排序，且活跃标记仍精确落在最近活跃的非最小化窗口（WindowDeck）上。
+        let byTitle = FloatingWheelGeometry.popoverWindows(for: item, sortOrder: .title, cleanup: TitleCleanup())
+        #expect(byTitle.map(\.formattedTitle.core) == ["analytics-cli", "beta-docs", "sample-service", "WindowDeck"])
+        #expect(byTitle.filter(\.isPrimaryActive).map(\.id) == [101])
+
+        // 2. 按最近使用 (MRU)：按 lastFocusedAt 降序排列。
+        let byRecent = FloatingWheelGeometry.popoverWindows(for: item, sortOrder: .recent, cleanup: TitleCleanup())
+        #expect(byRecent.map(\.id) == [101, 104, 102, 103])
+        #expect(byRecent.filter(\.isPrimaryActive).map(\.id) == [101])
+
+        // 3. 按屏幕位置：可见窗口按从上到下、同行从左到右排列，已收起窗口沉到末尾。
+        let bySpatial = FloatingWheelGeometry.popoverWindows(for: item, sortOrder: .spatial, cleanup: TitleCleanup())
+        #expect(bySpatial.map(\.id) == [102, 101, 103, 104])
+
+        // 4. 非前台应用不点亮任何主活跃标记。
+        let backgroundItem = FloatingWheelAppItem(app: app, windows: item.windows, isFrontmost: false)
+        let bgEntries = FloatingWheelGeometry.popoverWindows(for: backgroundItem, sortOrder: .title, cleanup: TitleCleanup())
+        #expect(bgEntries.allSatisfy { !$0.isPrimaryActive })
     }
 }

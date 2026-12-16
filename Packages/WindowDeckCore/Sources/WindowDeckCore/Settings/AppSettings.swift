@@ -52,6 +52,8 @@ public struct FloatingWheelSettings: Codable, Sendable, Equatable {
     public var idleOpacity: Double = 0.42
     /// 对有多个窗口的应用，悬停图标时展开窗口列表以选择具体窗口；关闭时点击直接聚焦最近窗口。
     public var expandMultiWindowApps: Bool = true
+    /// 多窗口列表的默认排序方式。
+    public var sortOrder: WindowSortOrder = .title
     /// 转盘单页最多展示的应用数量，超出可通过滚轮翻页。
     public var maxItems: Int = 8
     /// 单球模式下最近所在的显示器 ID（CGDirectDisplayID）。
@@ -70,6 +72,7 @@ public struct FloatingWheelSettings: Codable, Sendable, Equatable {
         multiDisplay = c.value(.multiDisplay, default: d.multiDisplay)
         idleOpacity = min(max(c.value(.idleOpacity, default: d.idleOpacity), Self.idleOpacityRange.lowerBound), Self.idleOpacityRange.upperBound)
         expandMultiWindowApps = c.value(.expandMultiWindowApps, default: d.expandMultiWindowApps)
+        sortOrder = c.value(.sortOrder, default: d.sortOrder)
         maxItems = min(max(c.value(.maxItems, default: d.maxItems), Self.maxItemsRange.lowerBound), Self.maxItemsRange.upperBound)
         singleDisplayID = c.value(.singleDisplayID, default: d.singleDisplayID)
         singlePosition = c.value(.singlePosition, default: d.singlePosition)
@@ -114,16 +117,16 @@ public struct AppearanceSettings: Codable, Sendable, Equatable {
     }
 }
 
-/// 原生调度中心伴随清单的窗口排序方式。
-public enum MissionControlSortOrder: String, Codable, Sendable, CaseIterable {
+/// 多窗口列表的窗口排序方式（调度中心增强与桌面悬浮球共用）。
+public enum WindowSortOrder: String, Codable, Sendable, CaseIterable {
     /// 按提取后的主标题（如编辑器项目名）稳定排序。
     case title
     /// 按最近使用顺序（MRU）排序。
     case recent
-    /// 按调度中心中窗口从上到下、从左到右的位置排序。
+    /// 按窗口在屏幕中从上到下、从左到右的位置排序。
     case spatial
 
-    public var next: MissionControlSortOrder {
+    public var next: WindowSortOrder {
         switch self {
         case .title: .recent
         case .recent: .spatial
@@ -131,6 +134,8 @@ public enum MissionControlSortOrder: String, Codable, Sendable, CaseIterable {
         }
     }
 }
+
+public typealias MissionControlSortOrder = WindowSortOrder
 
 /// 原生调度中心伴随清单的触发方式。
 public enum MissionControlTriggerMode: String, Codable, Sendable, CaseIterable {

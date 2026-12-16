@@ -8,20 +8,23 @@ final class FloatingWheelPopoverView: NSView {
     private struct RenderKey: Equatable {
         struct RowKey: Equatable {
             let id: CGWindowID
-            let title: String
+            let formattedTitle: FormattedTitle
             let isMinimized: Bool
             let canClose: Bool
+            let isPrimaryActive: Bool
         }
 
         let pid: pid_t
         let appName: String
         let isFrontmost: Bool
+        let sortOrder: WindowSortOrder
         let cleanup: TitleCleanup
         let rows: [RowKey]
     }
 
     var onSelectWindow: ((WindowInfo) -> Void)?
     var onCloseWindow: ((WindowInfo) -> Void)?
+    var onCycleSortOrder: (() -> Void)?
     var onMouseInsideChanged: ((Bool) -> Void)?
 
     private let backgroundView = NSVisualEffectView()
@@ -30,6 +33,7 @@ final class FloatingWheelPopoverView: NSView {
     private let headerLabel = NSTextField(labelWithString: "")
     private let headerCountPill = FlippedContentView()
     private let headerCountLabel = NSTextField(labelWithString: "")
+    private let sortPill = WindowSortPillView(handlesMouseEvents: true)
     private let separator = NSView()
     private let scrollView = NSScrollView()
     private let listContainer = FlippedContentView()
@@ -42,7 +46,7 @@ final class FloatingWheelPopoverView: NSView {
     nonisolated(unsafe) private var clipBoundsObserver: NSObjectProtocol?
 
     private static let maxVisibleRows = 10
-    private static let headerHeight: CGFloat = 38
+    private static let headerHeight: CGFloat = 42
     private static let rowHeight: CGFloat = 32
     private static let verticalPadding: CGFloat = 6
 
@@ -77,6 +81,11 @@ final class FloatingWheelPopoverView: NSView {
         headerCountLabel.alignment = .center
         headerCountLabel.usesSingleLineMode = true
         headerCountPill.addSubview(headerCountLabel)
+
+        sortPill.onPress = { [weak self] in
+            self?.onCycleSortOrder?()
+        }
+        addSubview(sortPill)
 
         separator.wantsLayer = true
         addSubview(separator)
@@ -153,6 +162,7 @@ final class FloatingWheelPopoverView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        sortPill.setHovered(false, animated: true)
         setHoveredRow(nil, animated: true)
         onMouseInsideChanged?(false)
     }
@@ -161,21 +171,29 @@ final class FloatingWheelPopoverView: NSView {
     func configure(
         item: FloatingWheelAppItem,
         icon: NSImage,
+        sortOrder: WindowSortOrder,
         cleanup: TitleCleanup,
         crossfade: Bool = false,
         preserveScroll: Bool = false
     ) -> CGSize {
+        let sortedEntries = FloatingWheelGeometry.popoverWindows(
+            for: item,
+            sortOrder: sortOrder,
+            cleanup: cleanup
+        )
         let renderKey = RenderKey(
             pid: item.app.pid,
             appName: item.app.name,
             isFrontmost: item.isFrontmost,
+            sortOrder: sortOrder,
             cleanup: cleanup,
-            rows: item.windows.map {
+            rows: sortedEntries.map {
                 RenderKey.RowKey(
-                    id: $0.id,
-                    title: $0.title,
-                    isMinimized: $0.isMinimized,
-                    canClose: $0.capabilities.contains(.close)
+                    id: $0.window.id,
+                    formattedTitle: $0.formattedTitle,
+                    isMinimized: $0.window.isMinimized,
+                    canClose: $0.window.capabilities.contains(.close),
+                    isPrimaryActive: $0.isPrimaryActive
                 )
             }
         )
@@ -189,7 +207,7 @@ final class FloatingWheelPopoverView: NSView {
         if currentPID != item.app.pid {
             closingWindowIDs.removeAll()
         } else {
-            closingWindowIDs.formIntersection(Set(item.windows.map(\.id)))
+            closingWindowIDs.formIntersection(Set(sortedEntries.map(\.id)))
         }
         currentPID = item.app.pid
         lastRenderKey = renderKey
@@ -202,32 +220,22 @@ final class FloatingWheelPopoverView: NSView {
         }
 
         headerLabel.stringValue = item.app.name
-        headerCountLabel.stringValue = "\(item.windows.count)"
+        headerCountLabel.stringValue = "\(sortedEntries.count)"
+        sortPill.configure(sortOrder: sortOrder)
 
         hoveredRowIndex = nil
         rows.forEach { $0.removeFromSuperview() }
         rows.removeAll()
 
-        let formatted = TitleFormatter.format(
-            titles: item.windows.map(\.title),
-            appName: item.app.name,
-            bundleID: item.app.bundleID,
-            cleanup: cleanup
-        )
-
         let width = FloatingWheelGeometry.popoverWidth
-        let isScrollable = item.windows.count > Self.maxVisibleRows
-        for (index, window) in item.windows.enumerated() {
-            let formattedTitle = formatted.indices.contains(index)
-                ? formatted[index]
-                : FormattedTitle(core: window.title)
-            let isPrimaryActive = item.isFrontmost && index == 0 && !window.isMinimized
+        let isScrollable = sortedEntries.count > Self.maxVisibleRows
+        for entry in sortedEntries {
             let row = WindowRowView(
-                window: window,
-                formattedTitle: formattedTitle,
-                isPrimaryActive: isPrimaryActive,
+                window: entry.window,
+                formattedTitle: entry.formattedTitle,
+                isPrimaryActive: entry.isPrimaryActive,
                 reservesScrollerSpace: isScrollable,
-                isClosing: closingWindowIDs.contains(window.id),
+                isClosing: closingWindowIDs.contains(entry.window.id),
                 onSelect: { [weak self] selected in
                     self?.onSelectWindow?(selected)
                 },
@@ -239,7 +247,7 @@ final class FloatingWheelPopoverView: NSView {
             rows.append(row)
         }
 
-        let visibleCount = min(item.windows.count, Self.maxVisibleRows)
+        let visibleCount = min(sortedEntries.count, Self.maxVisibleRows)
         let listHeight = CGFloat(visibleCount) * Self.rowHeight
         let totalHeight = Self.headerHeight + 1 + Self.verticalPadding + listHeight + Self.verticalPadding
         let size = CGSize(width: width, height: totalHeight)
@@ -274,11 +282,14 @@ final class FloatingWheelPopoverView: NSView {
     func clearTransientStates() {
         closingWindowIDs.removeAll()
         lastRenderKey = nil
+        sortPill.setHovered(false, animated: false)
+        sortPill.setPressed(false)
         setHoveredRow(nil, animated: false)
     }
 
-    /// 离屏预览辅助接口：设置悬停行及行尾关闭按钮悬停态。
-    func setPreviewState(hoveredRowIndex: Int?, closeHovered: Bool = false) {
+    /// 离屏预览辅助接口：设置悬停行、行尾关闭按钮与排序胶囊的高亮态。
+    func setPreviewState(hoveredRowIndex: Int?, closeHovered: Bool = false, sortHovered: Bool = false) {
+        sortPill.setHovered(sortHovered, animated: false)
         setHoveredRow(hoveredRowIndex, animated: false)
         if let index = hoveredRowIndex, rows.indices.contains(index) {
             rows[index].setPreviewCloseHovered(closeHovered)
@@ -301,14 +312,32 @@ final class FloatingWheelPopoverView: NSView {
         tintLayer.frame = backgroundView.bounds
         CATransaction.commit()
 
+        let padX: CGFloat = 12
         let iconSize: CGFloat = 18
-        headerIcon.frame = CGRect(x: 12, y: ((Self.headerHeight - iconSize) / 2).rounded(), width: iconSize, height: iconSize)
+        headerIcon.frame = CGRect(x: padX, y: ((Self.headerHeight - iconSize) / 2).rounded(), width: iconSize, height: iconSize)
 
-        let pillTextW = ceil(headerCountLabel.sizeThatFits(NSSize(width: 52, height: 17)).width)
+        let sortSize = sortPill.intrinsicContentSize
+        let sortX = bounds.width - padX - sortSize.width
+        sortPill.frame = CGRect(
+            x: sortX,
+            y: ((Self.headerHeight - sortSize.height) / 2).rounded(),
+            width: sortSize.width,
+            height: sortSize.height
+        )
+
+        let pillTextW = ceil(headerCountLabel.sizeThatFits(NSSize(width: 52, height: 18)).width)
         let pillW = max(22, pillTextW + 12)
-        let pillH: CGFloat = 17
+        let pillH: CGFloat = 18
+
+        let labelX = headerIcon.frame.maxX + 8
+        let labelMaxW = max(40, sortX - 8 - pillW - 6 - labelX)
+        let fittedLabelW = ceil(headerLabel.sizeThatFits(NSSize(width: labelMaxW, height: 22)).width)
+        let labelW = min(fittedLabelW, labelMaxW)
+        let labelH = ceil(headerLabel.intrinsicContentSize.height)
+        headerLabel.frame = CGRect(x: labelX, y: ((Self.headerHeight - labelH) / 2).rounded(), width: labelW, height: labelH)
+
         headerCountPill.frame = CGRect(
-            x: bounds.width - 12 - pillW,
+            x: labelX + labelW + 6,
             y: ((Self.headerHeight - pillH) / 2).rounded(),
             width: pillW,
             height: pillH
@@ -316,11 +345,6 @@ final class FloatingWheelPopoverView: NSView {
         headerCountPill.layer?.cornerRadius = pillH / 2
         let pillLabelH = ceil(headerCountLabel.intrinsicContentSize.height)
         headerCountLabel.frame = CGRect(x: 0, y: ((pillH - pillLabelH) / 2).rounded(), width: pillW, height: pillLabelH)
-
-        let labelH = ceil(headerLabel.intrinsicContentSize.height)
-        let labelX = headerIcon.frame.maxX + 8
-        let labelW = max(20, headerCountPill.frame.minX - labelX - 8)
-        headerLabel.frame = CGRect(x: labelX, y: ((Self.headerHeight - labelH) / 2).rounded(), width: labelW, height: labelH)
 
         separator.frame = CGRect(x: 10, y: Self.headerHeight, width: bounds.width - 20, height: 0.5)
 
@@ -338,10 +362,14 @@ final class FloatingWheelPopoverView: NSView {
 
     private func updateHoveredRowForCurrentMouse(animated: Bool) {
         guard let window, window.isVisible else {
+            sortPill.setHovered(false, animated: false)
             setHoveredRow(nil, animated: false)
             return
         }
         let windowPoint = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        let localPoint = convert(windowPoint, from: nil)
+        sortPill.setHovered(bounds.contains(localPoint) && sortPill.frame.contains(localPoint), animated: animated)
+
         let pointInClip = scrollView.contentView.convert(windowPoint, from: nil)
         guard scrollView.contentView.bounds.contains(pointInClip) else {
             setHoveredRow(nil, animated: animated)
@@ -374,6 +402,7 @@ final class FloatingWheelPopoverView: NSView {
         headerLabel.textColor = SurfaceColors.text(alpha: 0.94)
         headerCountPill.layer?.backgroundColor = resolvedCGColor(SurfaceColors.cardPill)
         headerCountLabel.textColor = SurfaceColors.text(alpha: 0.72)
+        sortPill.updateColors()
         separator.layer?.backgroundColor = resolvedCGColor(SurfaceColors.wheelSeparator)
     }
 }

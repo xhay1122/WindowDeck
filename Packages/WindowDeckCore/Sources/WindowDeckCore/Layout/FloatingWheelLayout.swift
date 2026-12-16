@@ -14,6 +14,29 @@ public struct FloatingWheelAppItem: Equatable, Sendable {
     }
 }
 
+/// 悬浮球多窗口子菜单中排序并格式化后的单个窗口条目。
+public struct FloatingWheelWindowItem: Identifiable, Equatable, Sendable {
+    public var id: CGWindowID { window.id }
+    public let window: WindowInfo
+    public let formattedTitle: FormattedTitle
+    /// 是否为当前应用在当前屏幕最近活跃的非最小化窗口（用于点亮活跃指示点）。
+    public let isPrimaryActive: Bool
+    /// 原始 MRU / z-order 顺序索引，用于最近使用排序及平手兜底。
+    public let mruIndex: Int
+
+    public init(
+        window: WindowInfo,
+        formattedTitle: FormattedTitle,
+        isPrimaryActive: Bool,
+        mruIndex: Int
+    ) {
+        self.window = window
+        self.formattedTitle = formattedTitle
+        self.isPrimaryActive = isPrimaryActive
+        self.mruIndex = mruIndex
+    }
+}
+
 /// 转盘上单个图标槽位的局部坐标（flipped 视图坐标系：原点在左上角，y 向下）。
 public struct FloatingWheelSlot: Equatable, Sendable {
     public let item: FloatingWheelAppItem
@@ -69,6 +92,7 @@ public enum FloatingWheelGeometry {
     /// 圆形外圈与阴影、悬停放大、拖拽抬升与底部页码胶囊的留白。
     public static let shadowPadding: CGFloat = 14
     public static let popoverWidth: CGFloat = 340
+    private static let spatialRowBand: CGFloat = 64
 
     /// 按当前页展示的应用数量自适应转盘直径、槽位大小与图标尺寸（高密度紧凑排布且任意数量无重叠）。
     public static func metrics(forVisibleCount count: Int) -> (diameter: CGFloat, radius: CGFloat, slotSize: CGFloat, iconSize: CGFloat) {
@@ -104,6 +128,103 @@ public enum FloatingWheelGeometry {
             ))
         }
         return result.sorted { $0.app.pid < $1.app.pid }
+    }
+
+    /// 为多窗口子菜单清洗标题、标记当前活跃窗口并按指定策略排序。
+    /// 注意：`FloatingWheelAppItem.windows` 本身保持 MRU 顺序，确保直接点击转盘图标始终聚焦最近窗口。
+    public static func popoverWindows(
+        for item: FloatingWheelAppItem,
+        sortOrder: WindowSortOrder,
+        cleanup: TitleCleanup
+    ) -> [FloatingWheelWindowItem] {
+        guard !item.windows.isEmpty else { return [] }
+        let formatted = TitleFormatter.format(
+            titles: item.windows.map(\.title),
+            appName: item.app.name,
+            bundleID: item.app.bundleID,
+            cleanup: cleanup
+        )
+
+        let indexed = item.windows.enumerated().map { index, window in
+            let ft = formatted.indices.contains(index) ? formatted[index] : FormattedTitle(core: window.title)
+            return FloatingWheelWindowItem(
+                window: window,
+                formattedTitle: ft,
+                isPrimaryActive: false,
+                mruIndex: index
+            )
+        }
+
+        let primaryWindowID: CGWindowID? = item.isFrontmost
+            ? indexed.filter { !$0.window.isMinimized }.min(by: compareRecent)?.window.id
+            : nil
+
+        let entries = indexed.map { entry in
+            FloatingWheelWindowItem(
+                window: entry.window,
+                formattedTitle: entry.formattedTitle,
+                isPrimaryActive: entry.window.id == primaryWindowID,
+                mruIndex: entry.mruIndex
+            )
+        }
+        return sortPopoverWindows(entries, order: sortOrder)
+    }
+
+    /// 对悬浮球多窗口子菜单条目按指定策略排序。
+    public static func sortPopoverWindows(
+        _ windows: [FloatingWheelWindowItem],
+        order: WindowSortOrder
+    ) -> [FloatingWheelWindowItem] {
+        switch order {
+        case .title:
+            return windows.sorted { lhs, rhs in
+                let coreOrder = lhs.formattedTitle.core.localizedStandardCompare(rhs.formattedTitle.core)
+                if coreOrder != .orderedSame { return coreOrder == .orderedAscending }
+                let secOrder = lhs.formattedTitle.secondary.localizedStandardCompare(rhs.formattedTitle.secondary)
+                if secOrder != .orderedSame { return secOrder == .orderedAscending }
+                let rawOrder = lhs.window.title.localizedStandardCompare(rhs.window.title)
+                if rawOrder != .orderedSame { return rawOrder == .orderedAscending }
+                return lhs.window.id < rhs.window.id
+            }
+
+        case .recent:
+            return windows.sorted(by: compareRecent)
+
+        case .spatial:
+            return windows.sorted { lhs, rhs in
+                // 已收起（最小化）窗口不在屏幕上显示，排到可见窗口之后。
+                if lhs.window.isMinimized != rhs.window.isMinimized {
+                    return !lhs.window.isMinimized
+                }
+                let dy = abs(lhs.window.frame.minY - rhs.window.frame.minY)
+                if dy > spatialRowBand {
+                    return lhs.window.frame.minY < rhs.window.frame.minY
+                }
+                if abs(lhs.window.frame.minX - rhs.window.frame.minX) > 2 {
+                    return lhs.window.frame.minX < rhs.window.frame.minX
+                }
+                if lhs.mruIndex != rhs.mruIndex {
+                    return lhs.mruIndex < rhs.mruIndex
+                }
+                return lhs.window.id < rhs.window.id
+            }
+        }
+    }
+
+    private static func compareRecent(_ lhs: FloatingWheelWindowItem, _ rhs: FloatingWheelWindowItem) -> Bool {
+        switch (lhs.window.lastFocusedAt, rhs.window.lastFocusedAt) {
+        case let (a?, b?) where a != b:
+            return a > b
+        case (.some, .none):
+            return true
+        case (.none, .some):
+            return false
+        default:
+            if lhs.mruIndex != rhs.mruIndex {
+                return lhs.mruIndex < rhs.mruIndex
+            }
+            return lhs.window.id < rhs.window.id
+        }
     }
 
     /// 归一化坐标（0…1）→ Cocoa 屏幕坐标系下的面板 frame（左下角原点，y 向上）。

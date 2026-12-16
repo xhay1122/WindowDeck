@@ -73,6 +73,7 @@
 "按标题" = "Title";
 "按最近" = "Recent";
 "按位置" = "Position";
+"切换排序方式：%@" = "Switch sort order: %@";
 "点击跳转 · 悬停可关闭" = "Click to switch · Hover to close";
 "点击直接跳转到该窗口" = "Click to jump straight to window";
 "滚轮查看更多" = "Scroll for more";
@@ -85,7 +86,8 @@
 "单个可跨屏拖动" = "Single orb (draggable across displays)";
 "每块屏幕一个" = "One per display";
 "多窗口应用悬停展开窗口列表" = "Expand window list for multi-window apps";
-"开启后，悬停在有多个窗口的应用图标上会列出各窗口标题以直达指定窗口；关闭后，点击图标直接切换到当前屏幕最近使用的窗口。" = "When on, hovering an app with multiple windows lists its window titles so you can jump directly to one. When off, clicking the app icon switches to its most recently used window on this display.";
+"多窗口排序方式" = "Multi-window sort order";
+"开启后，悬停在有多个窗口的应用图标上会列出各窗口标题以直达指定窗口，并可在列表右上角一键切换排序；关闭后，点击图标直接切换到当前屏幕最近使用的窗口。" = "When on, hovering an app with multiple windows lists its window titles so you can jump directly to one and switch sort order from the list header. When off, clicking the app icon switches to its most recently used window on this display.";
 "外观与位置" = "Appearance & Position";
 "闲置不透明度 %lld%%" = "Idle opacity %lld%%";
 "每页最多显示 %lld 个应用" = "Max %lld apps per page";

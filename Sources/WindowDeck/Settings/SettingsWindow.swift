@@ -191,7 +191,14 @@ private struct FloatingWheelSettingsView: View {
                 Toggle("多窗口应用悬停展开窗口列表", isOn: $store.settings.floatingWheel.expandMultiWindowApps)
                     .disabled(!store.settings.floatingWheel.enabled)
 
-                Text("开启后，悬停在有多个窗口的应用图标上会列出各窗口标题以直达指定窗口；关闭后，点击图标直接切换到当前屏幕最近使用的窗口。")
+                Picker("多窗口排序方式", selection: $store.settings.floatingWheel.sortOrder) {
+                    Text("按标题 / 项目名 (A→Z)").tag(WindowSortOrder.title)
+                    Text("按最近使用").tag(WindowSortOrder.recent)
+                    Text("按屏幕位置").tag(WindowSortOrder.spatial)
+                }
+                .disabled(!store.settings.floatingWheel.enabled || !store.settings.floatingWheel.expandMultiWindowApps)
+
+                Text("开启后，悬停在有多个窗口的应用图标上会列出各窗口标题以直达指定窗口，并可在列表右上角一键切换排序；关闭后，点击图标直接切换到当前屏幕最近使用的窗口。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

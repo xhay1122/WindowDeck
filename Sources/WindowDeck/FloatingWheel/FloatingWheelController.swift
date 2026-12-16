@@ -87,6 +87,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
 
     private var circularIconCache: [String: NSImage] = [:]
     private var lastAppliedStructuralConfig: StructuralConfig?
+    private var lastAppliedSortOrder: WindowSortOrder?
     private var spaceSettleWorkItem: DispatchWorkItem?
 
     private static let smoothCurve = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
@@ -129,10 +130,12 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         }
 
         guard wheelSettings.enabled else { return }
+        let sortOrderChanged = lastAppliedSortOrder != wheelSettings.sortOrder
+        lastAppliedSortOrder = wheelSettings.sortOrder
         if !wheelSettings.expandMultiWindowApps {
             hidePopover(animated: true)
         }
-        refreshAllOrbs(animated: true)
+        refreshAllOrbs(animated: true, popoverSortChanged: sortOrderChanged)
     }
 
     func catalogDidChange(reason: WindowCatalog.ChangeReason = .regular) {
@@ -183,6 +186,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
             multiDisplay: wheelSettings.multiDisplay,
             theme: settings.appearance.panelTheme
         )
+        lastAppliedSortOrder = wheelSettings.sortOrder
 
         guard wheelSettings.enabled else {
             teardownOrbs()
@@ -263,18 +267,32 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         orbs.append(instance)
     }
 
-    private func refreshAllOrbs(animated: Bool) {
+    private func refreshAllOrbs(animated: Bool, popoverSortChanged: Bool = false) {
         let snapshot = catalog.snapshot()
         let assignments = screenWindowAssignments(snapshot: snapshot)
         for orb in orbs {
-            applySnapshot(snapshot, assignments: assignments, to: orb, animated: animated, pageTransitionDirection: 0)
+            applySnapshot(
+                snapshot,
+                assignments: assignments,
+                to: orb,
+                animated: animated,
+                pageTransitionDirection: 0,
+                popoverSortChanged: popoverSortChanged
+            )
         }
     }
 
     private func refreshOrb(_ orb: OrbInstance, animated: Bool, pageTransitionDirection: Int = 0) {
         let snapshot = catalog.snapshot()
         let assignments = screenWindowAssignments(snapshot: snapshot)
-        applySnapshot(snapshot, assignments: assignments, to: orb, animated: animated, pageTransitionDirection: pageTransitionDirection)
+        applySnapshot(
+            snapshot,
+            assignments: assignments,
+            to: orb,
+            animated: animated,
+            pageTransitionDirection: pageTransitionDirection,
+            popoverSortChanged: false
+        )
     }
 
     private func applySnapshot(
@@ -282,7 +300,8 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         assignments: [CGDirectDisplayID: Set<CGWindowID>],
         to orb: OrbInstance,
         animated: Bool,
-        pageTransitionDirection: Int
+        pageTransitionDirection: Int,
+        popoverSortChanged: Bool
     ) {
         let windowIDs = assignments[orb.displayID] ?? []
         let items = FloatingWheelGeometry.items(from: snapshot, screenWindowIDs: windowIDs)
@@ -307,7 +326,12 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
                wheelSettings.expandMultiWindowApps,
                updatedItem.windows.count > 1,
                let matchingSlot = page.slots.first(where: { $0.item.app.pid == openPID }) {
-                refreshOpenPopover(for: matchingSlot, on: orb)
+                refreshOpenPopover(
+                    for: matchingSlot,
+                    on: orb,
+                    crossfade: popoverSortChanged,
+                    preserveScroll: !popoverSortChanged
+                )
             } else {
                 hidePopover(animated: true)
             }
@@ -586,6 +610,9 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
             view.onCloseWindow = { [weak self] window in
                 self?.closeWindowFromPopover(window)
             }
+            view.onCycleSortOrder = { [weak self] in
+                self?.cyclePopoverSortOrder()
+            }
             view.onMouseInsideChanged = { [weak self] inside in
                 guard let self else { return }
                 self.isMouseInsidePopover = inside
@@ -616,6 +643,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         let size = popoverView.configure(
             item: slot.item,
             icon: icon,
+            sortOrder: wheelSettings.sortOrder,
             cleanup: settings.titleCleanup,
             crossfade: wasVisible && isDifferentApp && !reduceMotion
         )
@@ -683,15 +711,21 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         }
     }
 
-    private func refreshOpenPopover(for slot: FloatingWheelSlot, on orb: OrbInstance) {
+    private func refreshOpenPopover(
+        for slot: FloatingWheelSlot,
+        on orb: OrbInstance,
+        crossfade: Bool = false,
+        preserveScroll: Bool = true
+    ) {
         guard let popoverPanel, let popoverView, isPopoverVisible else { return }
         let icon = circularAppIcon(for: slot.item.app)
         let size = popoverView.configure(
             item: slot.item,
             icon: icon,
+            sortOrder: wheelSettings.sortOrder,
             cleanup: settings.titleCleanup,
-            crossfade: false,
-            preserveScroll: true
+            crossfade: crossfade && !reduceMotion,
+            preserveScroll: preserveScroll
         )
         let wheelRect = orb.view.visualWheelScreenRect() ?? orb.panel.frame
         let slotCenter = orb.view.slotScreenCenter(for: slot.item.app.pid) ?? CGPoint(
@@ -929,6 +963,11 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
     }
 
     // MARK: 窗口聚焦与快速关闭
+
+    private func cyclePopoverSortOrder() {
+        let next = wheelSettings.sortOrder.next
+        settingsStore.update { $0.floatingWheel.sortOrder = next }
+    }
 
     private func focusAndDismissAuxiliary(window: WindowInfo) {
         hidePopover(animated: true)
