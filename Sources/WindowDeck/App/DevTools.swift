@@ -3,7 +3,7 @@ import WindowDeckCore
 
 /// 开发用命令行入口：
 ///   --self-test               打印能力 / 权限 / 原生调度中心开关 / 窗口目录统计（不输出窗口标题）后退出
-///   --render-preview <dir>    用合成数据离屏渲染调度中心排序清单与桌面悬浮球到 PNG（深色 + 浅色），便于视觉验收（不需要任何权限）
+///   --render-preview <dir>    用合成数据离屏渲染调度中心增强与桌面悬浮球到 PNG（深色 + 浅色），便于视觉验收（不需要任何权限）
 @MainActor
 enum DevTools {
     static func handle(arguments: [String]) -> Bool {
@@ -75,7 +75,7 @@ enum DevTools {
         override var isFlipped: Bool { true }
     }
 
-    /// 离屏渲染原生调度中心伴随排序清单（左：悬停 VS Code 多窗口堆叠模式；右：侧边常驻含多应用切换条模式）。
+    /// 离屏渲染原生调度中心增强（左：悬停 VS Code 多窗口堆叠模式；右：侧边常驻含多应用切换条模式）。
     private static func renderMissionControlCompanionShowcase(dark: Bool, to url: URL) {
         let canvasSize = CGSize(width: 820, height: 620)
         let canvas = FlippedPreviewCanvas(frame: CGRect(origin: .zero, size: canvasSize))

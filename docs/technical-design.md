@@ -13,7 +13,7 @@ WindowDeck 采用 **非侵入式增强** 路线：
 - **不拦截、不替换任何系统触控板手势**，100% 保留原生调度中心与多桌面切换体验；
 - **不需要屏幕录制或自动化权限**，零后台截图开销，仅需辅助功能（Accessibility）权限；
 - 专注两项与系统原生完全互补的能力：
-  1. **原生调度中心伴随排序清单**：监听原生调度中心展开，在多窗口堆叠旁浮出按项目名/最近使用/屏幕位置排序的清晰清单，实时联动系统蓝框高亮，点击直接触发原生缩略图 `AXPress` 走系统 120fps 缩放动画直达，并支持行尾批量关闭。
+  1. **调度中心增强**：监听原生调度中心展开，在多窗口堆叠旁浮出按项目名/最近使用/屏幕位置排序的清晰窗口列表，实时联动系统蓝框高亮，点击直接触发原生缩略图 `AXPress` 走系统 120fps 缩放动画直达，并支持行尾批量关闭。
   2. **桌面悬浮球（应用转盘）**：在桌面上提供可跨屏拖动的半透明圆形应用转盘与悬停多窗口列表，用于日常不进调度中心时的快速切窗与关闭。
 
 ---
@@ -115,7 +115,7 @@ WindowDeck 采用 **非侵入式增强** 路线：
   - 提取 `WindowManager` 绘制的真实蓝框浮层 `Window Highlight Overlay` 的实时矩形与 `zIndex`；
   - 提取调度中心内已知窗口的实时缩放矩形与真实视觉前后顺序（`zIndex` 升序）；
   - 指针移动时立即采样并在 22ms 后补采一帧紧跟 `WindowManager` 异步刷新；
-  - `MissionControlCompanionLayout.resolveHighlightedWindowID` 综合蓝框对称外扩边距、中心重合度、IoU 及与蓝框紧邻的 `zIndex` 精准匹配当前选中的唯一窗口（即使两张重叠窗口位置尺寸重合也能准确区分前后），驱动右侧清单同步亮起蓝色边框并自动滚入视野。
+  - `MissionControlCompanionLayout.resolveHighlightedWindowID` 综合蓝框对称外扩边距、中心重合度、IoU 及与蓝框紧邻的 `zIndex` 精准匹配当前选中的唯一窗口（即使两张重叠窗口位置尺寸重合也能准确区分前后），驱动列表同步亮起蓝色边框并自动滚入视野。
 
 ### 4.4 浮层层级、零穿透事件拦截与原生动画跳转
 
@@ -147,7 +147,7 @@ WindowDeck 采用 **非侵入式增强** 路线：
 
 ## 7. 标题清洗与主次分层（TitleFormatter）
 
-纯函数实现于 `WindowDeckCore/Title/TitleFormatter.swift`，同时服务于调度中心排序清单与悬浮球窗口列表：
+纯函数实现于 `WindowDeckCore/Title/TitleFormatter.swift`，同时服务于调度中心增强与桌面悬浮球的窗口列表：
 1. 规范化换行与空白，按配置去掉末尾应用名（含 VS Code 系额外尾缀）；
 2. 同一应用多窗口标题存在公共前缀或后缀时，在分隔符边界处折叠弱化；
 3. 按应用惯例拆出主次层级：
@@ -160,7 +160,7 @@ WindowDeck 采用 **非侵入式增强** 路线：
 ## 8. 配置与持久化（SettingsStore / AppSettings）
 
 - 以 JSON 保存在 `UserDefaults`（键 `settings.v1`），所有字段带默认值与范围夹紧，容忍未知旧字段并自动兼容迁移（例如旧版 `appearance.overlayTheme` 自动映射到 `appearance.panelTheme`）。
-- 设置窗口包含 6 个精简分页：**调度中心增强**、**悬浮球**、**外观与标题**、**过滤**、**通用**、**权限与诊断**。
+- 设置窗口包含 6 个精简分页：**调度中心增强**、**桌面悬浮球**、**外观与标题**、**过滤**、**通用**、**权限与诊断**。
 - 支持配置 JSON 导入/导出、诊断文本导出（不含窗口标题）与恢复默认设置。
 
 ---
@@ -170,4 +170,4 @@ WindowDeck 采用 **非侵入式增强** 路线：
 - `./scripts/test-core.sh`：运行 `WindowDeckCore` 全部单元测试（涵盖 `MissionControlCompanionLayout`、`FloatingWheelLayout`、`TitleFormatter`、`AppSettings`、`MRUOrdering`、`WindowReconciler`）。
 - `./scripts/build-app.sh`：Release 构建并按固定证书签名组装 `build/WindowDeck.app`。
 - `build/WindowDeck.app/Contents/MacOS/WindowDeck --self-test`：自检私有能力、辅助功能权限、原生「按应用程序成组窗口」开关及窗口目录快照耗时。
-- `build/WindowDeck.app/Contents/MacOS/WindowDeck --render-preview <dir>`：无权限依赖离屏渲染深/浅色调度中心排序清单与桌面悬浮球预览图，用于视觉验收。
+- `build/WindowDeck.app/Contents/MacOS/WindowDeck --render-preview <dir>`：无权限依赖离屏渲染深/浅色调度中心增强与桌面悬浮球预览图，用于视觉验收。

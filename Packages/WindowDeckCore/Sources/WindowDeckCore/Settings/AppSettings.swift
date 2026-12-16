@@ -10,7 +10,7 @@ public enum AppTheme: String, Codable, Sendable, CaseIterable {
     case system, light, dark
 }
 
-/// 浮层主题（调度中心排序清单与桌面悬浮球），可独立于应用主题。
+/// 浮层主题（调度中心增强与桌面悬浮球），可独立于应用主题。
 public enum PanelTheme: String, Codable, Sendable, CaseIterable {
     /// 与应用主题一致。
     case followApp, light, dark
@@ -134,9 +134,9 @@ public enum MissionControlSortOrder: String, Codable, Sendable, CaseIterable {
 
 /// 原生调度中心伴随清单的触发方式。
 public enum MissionControlTriggerMode: String, Codable, Sendable, CaseIterable {
-    /// 悬停在多窗口应用堆叠上时，在堆叠旁浮出排序清单。
+    /// 悬停在多窗口应用堆叠上时，在堆叠旁浮出窗口列表。
     case onHoverStack
-    /// 打开系统调度中心后，自动在屏幕侧边显示多窗口应用的排序清单。
+    /// 打开系统调度中心后，自动在屏幕侧边显示多窗口应用的窗口列表。
     case alwaysSidebar
 }
 

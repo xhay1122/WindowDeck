@@ -47,7 +47,7 @@ private struct OnboardingView: View {
                     Image(systemName: "list.bullet.rectangle.portrait.fill").font(.system(size: 36)).foregroundStyle(.tint)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("WindowDeck").font(.title.bold())
-                        Text("macOS 原生调度中心增强：多窗口堆叠时在旁浮出清晰排序清单，与系统蓝框实时联动，点击沿原生动画直达。")
+                        Text("macOS 原生调度中心增强：多窗口堆叠时在旁浮出窗口列表，与系统蓝框实时联动，点击沿原生动画直达。")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -63,9 +63,9 @@ private struct OnboardingView: View {
                 }
                 step(2, title: "开启系统「按应用程序成组窗口」（推荐）", done: grouped) {
                     if grouped {
-                        Text("已开启系统「按应用程序成组窗口」，无需修改任何触控板手势，直接使用三指上滑即可体验增强排序清单。")
+                        Text("已开启系统「按应用程序成组窗口」，无需修改任何触控板手势，直接使用三指上滑即可体验调度中心增强。")
                     } else {
-                        Text("在 系统设置 → 桌面与程序坞 → 调度中心 中打开「按应用程序成组窗口」，让同应用多窗口自动成摞，配合 WindowDeck 排序清单效果最佳。无需关闭系统手势。")
+                        Text("在 系统设置 → 桌面与程序坞 → 调度中心 中打开「按应用程序成组窗口」，让同应用多窗口自动成摞，配合调度中心增强效果最佳。无需关闭系统手势。")
                         Button("打开系统设置") {
                             PermissionService.openMissionControlSettings()
                         }

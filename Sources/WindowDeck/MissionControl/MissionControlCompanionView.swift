@@ -31,7 +31,7 @@ final class MissionControlCompanionPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// 原生调度中心伴随排序清单内容视图：突出项目名/主标题、支持在线切换排序、滚动与一键关闭窗口。
+/// 原生调度中心增强窗口列表内容视图：突出项目名/主标题、支持在线切换排序、滚动与一键关闭窗口。
 @MainActor
 final class MissionControlCompanionView: NSView {
     var onSelectWindow: ((MissionControlWindowItem) -> Void)?

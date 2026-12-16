@@ -13,7 +13,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .missionControl: String(localized: "调度中心增强")
-        case .floatingWheel: String(localized: "悬浮球")
+        case .floatingWheel: String(localized: "桌面悬浮球")
         case .appearance: String(localized: "外观与标题")
         case .filter: String(localized: "过滤")
         case .general: String(localized: "通用")
@@ -104,7 +104,7 @@ private struct MissionControlCompanionSettingsView: View {
         let grouped = MissionControlCompanionController.isNativeGroupByAppEnabled
         Form {
             Section {
-                Toggle("启用原生调度中心排序清单", isOn: $store.settings.missionControlCompanion.enabled)
+                Toggle("启用调度中心增强", isOn: $store.settings.missionControlCompanion.enabled)
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: grouped ? "checkmark.circle.fill" : "info.circle.fill")
                         .foregroundStyle(grouped ? .green : .blue)
@@ -123,7 +123,7 @@ private struct MissionControlCompanionSettingsView: View {
                     }
                 }
             } footer: {
-                Text("完整保留 macOS 原生调度中心与触控板手势流畅度；当同一应用（如 VS Code、Chrome）打开多个窗口堆叠在一起时，在旁浮出清晰排序的窗口清单，与原生蓝框实时联动高亮，点击沿原生动画直达目标窗口。")
+                Text("完整保留 macOS 原生调度中心与触控板手势流畅度；当同一应用（如 VS Code、Chrome）打开多个窗口堆叠在一起时，在旁浮出清晰的窗口列表，与原生蓝框实时联动高亮，点击沿原生动画直达目标窗口。")
                     .foregroundStyle(.secondary)
             }
 
@@ -165,7 +165,7 @@ private struct MissionControlCompanionSettingsView: View {
     }
 }
 
-// MARK: 悬浮球
+// MARK: 桌面悬浮球
 
 private struct FloatingWheelSettingsView: View {
     let app: AppDelegate
@@ -241,7 +241,7 @@ private struct AppearanceSettingsView: View {
                 }
                 .pickerStyle(.segmented)
             } footer: {
-                Text("应用主题作用于设置窗口与引导窗口；浮层主题作用于调度中心排序清单与桌面悬浮球。")
+                Text("应用主题作用于设置窗口与引导窗口；浮层主题作用于调度中心增强与桌面悬浮球。")
                     .foregroundStyle(.secondary)
             }
 
@@ -249,7 +249,7 @@ private struct AppearanceSettingsView: View {
                 Toggle("去掉标题末尾的应用名", isOn: $store.settings.titleCleanup.stripAppSuffix)
                 Toggle("弱化同一应用窗口标题的相同部分", isOn: $store.settings.titleCleanup.foldCommonAffix)
                 Toggle("突出显示项目名与主标题", isOn: $store.settings.titleCleanup.highlightPrimarySegment)
-                Text("将多段标题拆分出主次层级；对 VS Code / Cursor 等编辑器自动把项目名置前高亮、文件名弱化显示，方便在排序清单和悬浮球窗口列表中一眼区分。")
+                Text("将多段标题拆分出主次层级；对 VS Code / Cursor 等编辑器自动把项目名置前高亮、文件名弱化显示，方便在调度中心增强和桌面悬浮球的窗口列表中一眼区分。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -304,7 +304,7 @@ private struct FilterSettingsView: View {
             } header: {
                 Text("排除的应用")
             } footer: {
-                Text("被排除的应用不会出现在调度中心排序清单和桌面悬浮球中。")
+                Text("被排除的应用不会出现在调度中心增强和桌面悬浮球中。")
                     .foregroundStyle(.secondary)
             }
         }

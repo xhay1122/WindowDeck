@@ -1,7 +1,7 @@
 import AppKit
 import WindowDeckCore
 
-/// 菜单栏入口：调度中心排序清单开关 / 桌面悬浮球开关 / 权限引导 / 设置… / 退出。
+/// 菜单栏入口：调度中心增强开关 / 桌面悬浮球开关 / 权限引导 / 设置… / 退出。
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -40,7 +40,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         let settings = app.settingsStore.settings
 
-        let mcCompanion = item("调度中心排序清单", #selector(toggleMissionControlCompanion))
+        let mcCompanion = item("调度中心增强", #selector(toggleMissionControlCompanion))
         mcCompanion.state = settings.missionControlCompanion.enabled ? .on : .off
         menu.addItem(mcCompanion)
 

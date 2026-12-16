@@ -148,7 +148,7 @@ public struct MissionControlHighlightOverlay: Equatable, Sendable {
     }
 }
 
-/// 原生调度中心伴随排序清单的纯逻辑：AX 标识解析、窗口分组与排序、悬停命中、停靠几何计算。
+/// 原生调度中心伴随窗口列表的纯逻辑：AX 标识解析、窗口分组与排序、悬停命中、停靠几何计算。
 public enum MissionControlCompanionLayout {
     public static let panelWidth: CGFloat = 356
     public static let defaultTopReservedInset: CGFloat = 116

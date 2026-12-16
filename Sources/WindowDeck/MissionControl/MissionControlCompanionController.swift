@@ -2,7 +2,7 @@ import AppKit
 import QuartzCore
 import WindowDeckCore
 
-/// 协调原生调度中心监听、事件拦截与伴随排序清单浮层的生命周期与交互。
+/// 协调原生调度中心监听、事件拦截与伴随窗口列表浮层的生命周期与交互。
 @MainActor
 final class MissionControlCompanionController {
     private let catalog: WindowCatalog

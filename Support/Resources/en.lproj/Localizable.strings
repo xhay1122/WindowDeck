@@ -4,9 +4,9 @@
   Format specifiers must match the interpolated types: Int → %lld, String → %@.
 */
 
-/* MARK: Menu bar */
+/* MARK: Menu bar & core modules */
 "WindowDeck：需要授予辅助功能权限" = "WindowDeck: Accessibility permission required";
-"调度中心排序清单" = "Mission Control Sorted List";
+"调度中心增强" = "Mission Control";
 "桌面悬浮球" = "Floating Orb";
 "⚠︎ 授予辅助功能权限…" = "⚠︎ Grant Accessibility Permission…";
 "设置…" = "Settings…";
@@ -15,13 +15,13 @@
 
 /* MARK: Onboarding */
 "欢迎使用 WindowDeck" = "Welcome to WindowDeck";
-"macOS 原生调度中心增强：多窗口堆叠时在旁浮出清晰排序清单，与系统蓝框实时联动，点击沿原生动画直达。" = "Enhances macOS native Mission Control: shows a cleanly sorted window list alongside stacked windows, synced live with the system highlight frame—click to zoom right in with native animation.";
+"macOS 原生调度中心增强：多窗口堆叠时在旁浮出窗口列表，与系统蓝框实时联动，点击沿原生动画直达。" = "Enhances macOS native Mission Control: shows a clean window list alongside stacked windows, synced live with the system highlight frame—click to zoom right in with native animation.";
 "辅助功能权限（必需）" = "Accessibility Permission (required)";
 "用于读取原生调度中心与窗口标题、联动高亮以及聚焦 / 关闭窗口。在系统设置中打开 WindowDeck 开关后，此处会自动变为已完成。" = "Used to read native Mission Control and window titles, sync highlight selection, and focus or close windows. Turn on WindowDeck in System Settings; this step completes automatically once granted.";
 "打开授权" = "Grant Access";
 "开启系统「按应用程序成组窗口」（推荐）" = "Enable “Group windows by application” (recommended)";
-"已开启系统「按应用程序成组窗口」，无需修改任何触控板手势，直接使用三指上滑即可体验增强排序清单。" = "macOS “Group windows by application” is enabled. No trackpad gesture changes needed—just swipe up natively to use the sorted list.";
-"在 系统设置 → 桌面与程序坞 → 调度中心 中打开「按应用程序成组窗口」，让同应用多窗口自动成摞，配合 WindowDeck 排序清单效果最佳。无需关闭系统手势。" = "Turn on “Group windows by application” in System Settings → Desktop & Dock → Mission Control so windows of the same app stack cleanly for WindowDeck’s companion list. No system gestures need to be disabled.";
+"已开启系统「按应用程序成组窗口」，无需修改任何触控板手势，直接使用三指上滑即可体验调度中心增强。" = "macOS “Group windows by application” is enabled. No trackpad gesture changes needed—just swipe up natively to use Mission Control enhancement.";
+"在 系统设置 → 桌面与程序坞 → 调度中心 中打开「按应用程序成组窗口」，让同应用多窗口自动成摞，配合调度中心增强效果最佳。无需关闭系统手势。" = "Turn on “Group windows by application” in System Settings → Desktop & Dock → Mission Control so windows of the same app stack cleanly for Mission Control enhancement. No system gestures need to be disabled.";
 "打开系统设置" = "Open System Settings";
 "打开设置…" = "Open Settings…";
 "完成" = "Done";
@@ -44,8 +44,6 @@
 "无法读取日志：%@" = "Unable to read logs: %@";
 
 /* MARK: Settings — tabs */
-"调度中心增强" = "Mission Control";
-"悬浮球" = "Floating Orb";
 "外观与标题" = "Appearance & Titles";
 "过滤" = "Filters";
 "通用" = "General";
@@ -53,10 +51,10 @@
 "WindowDeck 设置" = "WindowDeck Settings";
 
 /* MARK: Settings — Mission Control Companion */
-"启用原生调度中心排序清单" = "Enable Mission Control Sorted List";
-"已检测到系统开启「按应用程序成组窗口」，配合使用效果最佳。" = "macOS “Group windows by application” is enabled—ideal for this companion list.";
+"启用调度中心增强" = "Enable Mission Control Enhancement";
+"已检测到系统开启「按应用程序成组窗口」，配合使用效果最佳。" = "macOS “Group windows by application” is enabled—ideal for Mission Control enhancement.";
 "建议在 系统设置 → 桌面与程序坞 → 调度中心 中开启「按应用程序成组窗口」，让同应用窗口自动聚拢成摞。" = "Tip: Turn on “Group windows by application” in System Settings → Desktop & Dock → Mission Control so windows of the same app stack cleanly.";
-"完整保留 macOS 原生调度中心与触控板手势流畅度；当同一应用（如 VS Code、Chrome）打开多个窗口堆叠在一起时，在旁浮出清晰排序的窗口清单，与原生蓝框实时联动高亮，点击沿原生动画直达目标窗口。" = "Preserves 100% of macOS’s native Mission Control and trackpad smoothness. When an app (such as VS Code or Chrome) stacks multiple windows, a cleanly sorted list appears alongside it, syncing live with the native highlight frame—click any row to zoom right in with native animation.";
+"完整保留 macOS 原生调度中心与触控板手势流畅度；当同一应用（如 VS Code、Chrome）打开多个窗口堆叠在一起时，在旁浮出清晰的窗口列表，与原生蓝框实时联动高亮，点击沿原生动画直达目标窗口。" = "Preserves 100% of macOS’s native Mission Control and trackpad smoothness. When an app (such as VS Code or Chrome) stacks multiple windows, a clean window list appears alongside it, syncing live with the native highlight frame—click any row to zoom right in with native animation.";
 "触发与排序" = "Trigger & Sorting";
 "触发方式" = "Trigger mode";
 "悬停多窗口堆叠时展开" = "Show when hovering a multi-window stack";
@@ -101,12 +99,12 @@
 "跟随应用" = "Match App";
 "浅色" = "Light";
 "深色" = "Dark";
-"应用主题作用于设置窗口与引导窗口；浮层主题作用于调度中心排序清单与桌面悬浮球。" = "App theme applies to the settings and onboarding windows; panel theme applies to the Mission Control sorted list and floating orb.";
+"应用主题作用于设置窗口与引导窗口；浮层主题作用于调度中心增强与桌面悬浮球。" = "App theme applies to the settings and onboarding windows; panel theme applies to Mission Control enhancement and Floating Orb.";
 "标题清洗" = "Title Cleanup";
 "去掉标题末尾的应用名" = "Remove app name at end of title";
 "弱化同一应用窗口标题的相同部分" = "Dim the shared parts of titles within an app";
 "突出显示项目名与主标题" = "Highlight project name and primary title";
-"将多段标题拆分出主次层级；对 VS Code / Cursor 等编辑器自动把项目名置前高亮、文件名弱化显示，方便在排序清单和悬浮球窗口列表中一眼区分。" = "Splits multi-part titles into primary and secondary levels. For VS Code, Cursor, and similar editors, highlights the project name first and dims the file name so windows are easy to tell apart in the sorted list and floating orb.";
+"将多段标题拆分出主次层级；对 VS Code / Cursor 等编辑器自动把项目名置前高亮、文件名弱化显示，方便在调度中心增强和桌面悬浮球的窗口列表中一眼区分。" = "Splits multi-part titles into primary and secondary levels. For VS Code, Cursor, and similar editors, highlights the project name first and dims the file name so windows are easy to tell apart in Mission Control and Floating Orb window lists.";
 "动画" = "Motion";
 "减少动态效果" = "Reduce Motion";
 "开" = "On";
@@ -118,7 +116,7 @@
 "包含菜单栏工具类应用的窗口" = "Include windows of menu bar apps";
 "上述开关控制悬浮球与后台窗口目录包含的窗口范围。" = "These toggles control which windows appear in the floating orb and window catalog.";
 "排除的应用" = "Excluded Apps";
-"被排除的应用不会出现在调度中心排序清单和桌面悬浮球中。" = "Excluded apps won’t appear in the Mission Control sorted list or the floating orb.";
+"被排除的应用不会出现在调度中心增强和桌面悬浮球中。" = "Excluded apps won’t appear in Mission Control enhancement or Floating Orb.";
 
 /* MARK: Settings — General */
 "登录时启动" = "Launch at Login";
