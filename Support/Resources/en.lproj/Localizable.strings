@@ -278,6 +278,7 @@
 "每页最多显示 %lld 个应用" = "Max %lld apps per page";
 "如果悬浮球被拖到角落或拔掉外接显示器后位置不合适，可以恢复默认位置。" = "Reset if the orb was dragged into a corner or became hard to reach after disconnecting a display.";
 "重置悬浮球位置" = "Reset Orb Position";
+"关闭窗口" = "Close Window";
 
 /* MARK: Multi-desktop (Spaces) */
 "桌面 %lld" = "Desktop %lld";

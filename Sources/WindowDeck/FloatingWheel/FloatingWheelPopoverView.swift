@@ -5,7 +5,23 @@ import WindowDeckCore
 /// 多窗口应用的悬停子菜单：列出该应用在当前屏幕上的所有窗口。
 @MainActor
 final class FloatingWheelPopoverView: NSView {
+    private struct RenderKey: Equatable {
+        struct RowKey: Equatable {
+            let id: CGWindowID
+            let title: String
+            let isMinimized: Bool
+            let canClose: Bool
+        }
+
+        let pid: pid_t
+        let appName: String
+        let isFrontmost: Bool
+        let cleanup: TitleCleanup
+        let rows: [RowKey]
+    }
+
     var onSelectWindow: ((WindowInfo) -> Void)?
+    var onCloseWindow: ((WindowInfo) -> Void)?
     var onMouseInsideChanged: ((Bool) -> Void)?
 
     private let backgroundView = NSVisualEffectView()
@@ -19,6 +35,9 @@ final class FloatingWheelPopoverView: NSView {
     private let listContainer = FlippedContentView()
     private var rows: [WindowRowView] = []
     private var hoveredRowIndex: Int?
+    private var currentPID: pid_t?
+    private var lastRenderKey: RenderKey?
+    private var closingWindowIDs: Set<CGWindowID> = []
     private var trackingArea: NSTrackingArea?
     nonisolated(unsafe) private var clipBoundsObserver: NSObjectProtocol?
 
@@ -146,7 +165,34 @@ final class FloatingWheelPopoverView: NSView {
         crossfade: Bool = false,
         preserveScroll: Bool = false
     ) -> CGSize {
+        let renderKey = RenderKey(
+            pid: item.app.pid,
+            appName: item.app.name,
+            isFrontmost: item.isFrontmost,
+            cleanup: cleanup,
+            rows: item.windows.map {
+                RenderKey.RowKey(
+                    id: $0.id,
+                    title: $0.title,
+                    isMinimized: $0.isMinimized,
+                    canClose: $0.capabilities.contains(.close)
+                )
+            }
+        )
+
+        headerIcon.image = icon
+        if preserveScroll && !crossfade && lastRenderKey == renderKey && !rows.isEmpty {
+            return bounds.size
+        }
+
         let savedScrollOrigin = preserveScroll ? scrollView.contentView.bounds.origin : .zero
+        if currentPID != item.app.pid {
+            closingWindowIDs.removeAll()
+        } else {
+            closingWindowIDs.formIntersection(Set(item.windows.map(\.id)))
+        }
+        currentPID = item.app.pid
+        lastRenderKey = renderKey
 
         if crossfade {
             let fade = CATransition()
@@ -155,7 +201,6 @@ final class FloatingWheelPopoverView: NSView {
             layer?.add(fade, forKey: "popoverSwap")
         }
 
-        headerIcon.image = icon
         headerLabel.stringValue = item.app.name
         headerCountLabel.stringValue = "\(item.windows.count)"
 
@@ -181,10 +226,15 @@ final class FloatingWheelPopoverView: NSView {
                 window: window,
                 formattedTitle: formattedTitle,
                 isPrimaryActive: isPrimaryActive,
-                reservesScrollerSpace: isScrollable
-            ) { [weak self] selected in
-                self?.onSelectWindow?(selected)
-            }
+                reservesScrollerSpace: isScrollable,
+                isClosing: closingWindowIDs.contains(window.id),
+                onSelect: { [weak self] selected in
+                    self?.onSelectWindow?(selected)
+                },
+                onClose: { [weak self] target in
+                    self?.handleCloseRequest(target)
+                }
+            )
             listContainer.addSubview(row)
             rows.append(row)
         }
@@ -204,6 +254,43 @@ final class FloatingWheelPopoverView: NSView {
             listContainer.scroll(.zero)
         }
         return size
+    }
+
+    /// 面板尺寸或位置调整后立即按当前指针重算悬停行与关闭按钮高亮。
+    func refreshHoverState(animated: Bool = false) {
+        updateHoveredRowForCurrentMouse(animated: animated)
+    }
+
+    /// 关闭窗口失败或未实际关闭时恢复该行可交互态（失败时轻微左右晃动提示）。
+    func clearClosingState(for windowID: CGWindowID, shake: Bool = false) {
+        closingWindowIDs.remove(windowID)
+        guard let row = rows.first(where: { $0.windowID == windowID }) else { return }
+        row.setClosing(false, animated: true)
+        if shake { row.shake() }
+        updateHoveredRowForCurrentMouse(animated: false)
+    }
+
+    /// 收起子菜单时清理临时的关闭中与悬停状态。
+    func clearTransientStates() {
+        closingWindowIDs.removeAll()
+        lastRenderKey = nil
+        setHoveredRow(nil, animated: false)
+    }
+
+    /// 离屏预览辅助接口：设置悬停行及行尾关闭按钮悬停态。
+    func setPreviewState(hoveredRowIndex: Int?, closeHovered: Bool = false) {
+        setHoveredRow(hoveredRowIndex, animated: false)
+        if let index = hoveredRowIndex, rows.indices.contains(index) {
+            rows[index].setPreviewCloseHovered(closeHovered)
+        }
+    }
+
+    private func handleCloseRequest(_ window: WindowInfo) {
+        guard closingWindowIDs.insert(window.id).inserted else { return }
+        if let row = rows.first(where: { $0.windowID == window.id }) {
+            row.setClosing(true, animated: true)
+        }
+        onCloseWindow?(window)
     }
 
     override func layout() {
@@ -264,6 +351,10 @@ final class FloatingWheelPopoverView: NSView {
         let index = Int(floor(pointInList.y / Self.rowHeight))
         let validIndex = rows.indices.contains(index) ? index : nil
         setHoveredRow(validIndex, animated: animated)
+        if let validIndex {
+            let pointInRow = rows[validIndex].convert(windowPoint, from: nil)
+            rows[validIndex].updatePointerLocation(pointInRow, animated: animated)
+        }
     }
 
     private func setHoveredRow(_ newIndex: Int?, animated: Bool) {
@@ -293,31 +384,42 @@ private final class FlippedContentView: NSView {
 
 @MainActor
 private final class WindowRowView: NSView {
+    var windowID: CGWindowID { windowInfo.id }
+
     private let windowInfo: WindowInfo
     private let formattedTitle: FormattedTitle
     private let isPrimaryActive: Bool
     private let reservesScrollerSpace: Bool
+    private let canClose: Bool
     private let onSelect: (WindowInfo) -> Void
+    private let onClose: (WindowInfo) -> Void
     private let titleLabel = NSTextField(labelWithString: "")
     private let badgePill = FlippedContentView()
     private let badgeLabel = NSTextField(labelWithString: String(localized: "已收起"))
+    private let closeButton = WindowRowCloseButton()
     private let chevronView = NSImageView()
     private let dotView = NSView()
     private var isHovered = false
     private var isPressed = false
+    private var isClosing: Bool
 
     init(
         window: WindowInfo,
         formattedTitle: FormattedTitle,
         isPrimaryActive: Bool,
         reservesScrollerSpace: Bool,
-        onSelect: @escaping (WindowInfo) -> Void
+        isClosing: Bool = false,
+        onSelect: @escaping (WindowInfo) -> Void,
+        onClose: @escaping (WindowInfo) -> Void
     ) {
         self.windowInfo = window
         self.formattedTitle = formattedTitle
         self.isPrimaryActive = isPrimaryActive
         self.reservesScrollerSpace = reservesScrollerSpace
+        self.canClose = window.capabilities.contains(.close)
+        self.isClosing = isClosing
         self.onSelect = onSelect
+        self.onClose = onClose
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 8
@@ -342,9 +444,19 @@ private final class WindowRowView: NSView {
         badgeLabel.usesSingleLineMode = true
         badgePill.addSubview(badgeLabel)
 
+        closeButton.isHidden = !canClose
+        closeButton.alphaValue = 0
+        closeButton.isVisibleForInteraction = false
+        closeButton.onPress = { [weak self] in
+            guard let self, !self.isClosing else { return }
+            self.onClose(self.windowInfo)
+        }
+        addSubview(closeButton)
+
         chevronView.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
         chevronView.symbolConfiguration = .init(pointSize: 9.5, weight: .semibold)
         chevronView.imageScaling = .scaleProportionallyDown
+        chevronView.isHidden = canClose
         chevronView.alphaValue = 0
         addSubview(chevronView)
 
@@ -375,24 +487,70 @@ private final class WindowRowView: NSView {
     func setHovered(_ hovered: Bool, animated: Bool) {
         guard isHovered != hovered else { return }
         isHovered = hovered
-        if !hovered { isPressed = false }
+        if !hovered {
+            isPressed = false
+            closeButton.setHovered(false, animated: animated)
+        }
+        closeButton.isVisibleForInteraction = canClose && hovered && !isClosing
         updateAppearance(animated: animated)
+    }
+
+    func updatePointerLocation(_ point: CGPoint, animated: Bool) {
+        let overClose = canClose && isHovered && !isClosing && closeButton.frame.contains(point)
+        closeButton.setHovered(overClose, animated: animated)
+    }
+
+    func setPreviewCloseHovered(_ hovered: Bool) {
+        closeButton.isVisibleForInteraction = canClose && isHovered && !isClosing
+        closeButton.setHovered(canClose && isHovered && !isClosing && hovered, animated: false)
+    }
+
+    func setClosing(_ closing: Bool, animated: Bool) {
+        guard isClosing != closing else { return }
+        isClosing = closing
+        if closing {
+            isPressed = false
+            closeButton.setHovered(false, animated: animated)
+        }
+        closeButton.isVisibleForInteraction = canClose && isHovered && !closing
+        updateAppearance(animated: animated)
+    }
+
+    func shake() {
+        guard let layer else { return }
+        let animation = CAKeyframeAnimation(keyPath: "position.x")
+        animation.values = [0, -6, 6, -4, 4, 0].map { layer.position.x + $0 }
+        animation.duration = 0.28
+        layer.add(animation, forKey: "rowShake")
     }
 
     override func layout() {
         super.layout()
         dotView.frame = CGRect(x: 10, y: ((bounds.height - 6) / 2).rounded(), width: 6, height: 6)
 
-        let chevronSize: CGFloat = 10
-        let rightEdge = bounds.width - (reservesScrollerSpace ? 15 : 10)
-        chevronView.frame = CGRect(
-            x: rightEdge - chevronSize,
-            y: ((bounds.height - chevronSize) / 2).rounded(),
-            width: chevronSize,
-            height: chevronSize
-        )
+        var trailingLimit: CGFloat
+        if canClose {
+            let closeSize: CGFloat = 22
+            let rightInset: CGFloat = reservesScrollerSpace ? 12 : 5
+            closeButton.frame = CGRect(
+                x: bounds.width - rightInset - closeSize,
+                y: ((bounds.height - closeSize) / 2).rounded(),
+                width: closeSize,
+                height: closeSize
+            )
+            trailingLimit = closeButton.frame.minX - 4
+        } else {
+            let chevronSize: CGFloat = 10
+            let rightEdge = bounds.width - (reservesScrollerSpace ? 15 : 10)
+            chevronView.frame = CGRect(
+                x: rightEdge - chevronSize,
+                y: ((bounds.height - chevronSize) / 2).rounded(),
+                width: chevronSize,
+                height: chevronSize
+            )
+            trailingLimit = chevronView.frame.minX - 6
+        }
 
-        var trailingLimit = chevronView.frame.minX - 6
         if windowInfo.isMinimized {
             let textW = ceil(badgeLabel.sizeThatFits(NSSize(width: 90, height: 16)).width)
             let pillW = max(36, textW + 10)
@@ -415,13 +573,25 @@ private final class WindowRowView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard !isClosing else { return }
         isPressed = true
         updateAppearance(animated: true)
     }
 
+    override func mouseDragged(with event: NSEvent) {
+        guard !isClosing else { return }
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        if isPressed != inside {
+            isPressed = inside
+            updateAppearance(animated: false)
+        }
+    }
+
     override func mouseUp(with event: NSEvent) {
+        let wasClosing = isClosing
         isPressed = false
         updateAppearance(animated: true)
+        guard !wasClosing else { return }
         if bounds.contains(convert(event.locationInWindow, from: nil)) {
             onSelect(windowInfo)
         }
@@ -473,7 +643,9 @@ private final class WindowRowView: NSView {
 
     private func updateAppearance(animated: Bool) {
         let bg: NSColor
-        if isPressed {
+        if isClosing {
+            bg = .clear
+        } else if isPressed {
             bg = OverlayColors.wheelSlotPressedFill
         } else if isHovered {
             bg = OverlayColors.rowSelected
@@ -481,6 +653,10 @@ private final class WindowRowView: NSView {
             bg = .clear
         }
         let targetBG = resolvedCGColor(bg)
+        let targetRowAlpha: CGFloat = isClosing ? 0.45 : 1.0
+        let targetCloseAlpha: CGFloat = (canClose && isHovered && !isClosing) ? 1.0 : 0
+        let targetChevronAlpha: CGFloat = (!canClose && isHovered && !isClosing) ? 0.58 : 0
+
         if animated, let layer {
             let anim = CABasicAnimation(keyPath: "backgroundColor")
             anim.fromValue = layer.presentation()?.backgroundColor ?? layer.backgroundColor
@@ -492,7 +668,9 @@ private final class WindowRowView: NSView {
 
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.10
-                chevronView.animator().alphaValue = isHovered ? 0.58 : 0
+                animator().alphaValue = targetRowAlpha
+                closeButton.animator().alphaValue = targetCloseAlpha
+                chevronView.animator().alphaValue = targetChevronAlpha
             }
         } else {
             layer?.removeAnimation(forKey: "rowBG")
@@ -500,11 +678,14 @@ private final class WindowRowView: NSView {
             CATransaction.setDisableActions(true)
             layer?.backgroundColor = targetBG
             CATransaction.commit()
-            chevronView.alphaValue = isHovered ? 0.58 : 0
+            alphaValue = targetRowAlpha
+            closeButton.alphaValue = targetCloseAlpha
+            chevronView.alphaValue = targetChevronAlpha
         }
 
         titleLabel.attributedStringValue = buildTitleAttributedString()
         chevronView.contentTintColor = OverlayColors.text(alpha: 0.78)
+        closeButton.refreshAppearance()
 
         let dotColor: NSColor
         if windowInfo.isMinimized {
@@ -521,6 +702,143 @@ private final class WindowRowView: NSView {
 
         badgeLabel.textColor = OverlayColors.text(alpha: 0.72)
         badgePill.layer?.backgroundColor = resolvedCGColor(OverlayColors.cardPill)
+    }
+}
+
+/// 窗口列表行尾的快速关闭按钮（悬停行时显示，悬停按钮本身时转红高亮）。
+@MainActor
+private final class WindowRowCloseButton: NSView {
+    var onPress: (() -> Void)?
+    var isVisibleForInteraction = false
+
+    private let circleView = FlippedContentView()
+    private let iconView = NSImageView()
+    private var isHovered = false
+    private var isPressed = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+
+        circleView.wantsLayer = true
+        addSubview(circleView)
+
+        let label = String(localized: "关闭窗口")
+        iconView.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: label)
+        iconView.symbolConfiguration = .init(pointSize: 9.5, weight: .bold)
+        iconView.imageScaling = .scaleProportionallyDown
+        circleView.addSubview(iconView)
+
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(label)
+        updateAppearance(animated: false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsLayout = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateAppearance(animated: false)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateAppearance(animated: false)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard isVisibleForInteraction, !isHidden else { return nil }
+        return super.hitTest(point)
+    }
+
+    func setHovered(_ hovered: Bool, animated: Bool) {
+        guard isHovered != hovered else { return }
+        isHovered = hovered
+        if !hovered { isPressed = false }
+        updateAppearance(animated: animated)
+    }
+
+    func refreshAppearance() {
+        updateAppearance(animated: false)
+    }
+
+    override func layout() {
+        super.layout()
+        let circleRect = bounds.insetBy(dx: 1, dy: 1)
+        circleView.frame = circleRect
+        circleView.layer?.cornerRadius = circleRect.height / 2
+
+        let iconSize: CGFloat = 10
+        iconView.frame = CGRect(
+            x: ((circleRect.width - iconSize) / 2).rounded(),
+            y: ((circleRect.height - iconSize) / 2).rounded(),
+            width: iconSize,
+            height: iconSize
+        )
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        isPressed = true
+        updateAppearance(animated: true)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        if isPressed != inside {
+            isPressed = inside
+            updateAppearance(animated: false)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        isPressed = false
+        updateAppearance(animated: true)
+        if inside {
+            onPress?()
+        }
+    }
+
+    private func updateAppearance(animated: Bool) {
+        let fill: NSColor
+        let iconTint: NSColor
+        if isPressed {
+            fill = OverlayColors.wheelRowClosePressedFill
+            iconTint = NSColor.white
+        } else if isHovered {
+            fill = OverlayColors.wheelRowCloseHoverFill
+            iconTint = NSColor.white.withAlphaComponent(0.96)
+        } else {
+            fill = OverlayColors.wheelRowCloseFill
+            iconTint = OverlayColors.text(alpha: 0.68)
+        }
+
+        let targetFill = resolvedCGColor(fill)
+        if animated, let circleLayer = circleView.layer {
+            let anim = CABasicAnimation(keyPath: "backgroundColor")
+            anim.fromValue = circleLayer.presentation()?.backgroundColor ?? circleLayer.backgroundColor
+            anim.toValue = targetFill
+            anim.duration = 0.10
+            anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            circleLayer.backgroundColor = targetFill
+            circleLayer.add(anim, forKey: "closeBG")
+        } else {
+            circleView.layer?.removeAnimation(forKey: "closeBG")
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            circleView.layer?.backgroundColor = targetFill
+            CATransaction.commit()
+        }
+        iconView.contentTintColor = iconTint
     }
 }
 

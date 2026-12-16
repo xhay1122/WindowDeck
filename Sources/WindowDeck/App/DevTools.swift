@@ -376,6 +376,7 @@ enum DevTools {
         let multiItem = makeItems(1)[0]
         let popSize = popover.configure(item: multiItem, icon: sampleIcon(0), cleanup: TitleCleanup())
         popover.frame = CGRect(x: 560, y: 445, width: popSize.width, height: popSize.height)
+        popover.setPreviewState(hoveredRowIndex: 1, closeHovered: true)
         canvas.addSubview(popover)
 
         canvas.layoutSubtreeIfNeeded()

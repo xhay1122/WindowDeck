@@ -267,6 +267,25 @@ public enum FloatingWheelGeometry {
         return CGRect(x: x.rounded(), y: y.rounded(), width: popoverSize.width, height: popoverSize.height)
     }
 
+    /// 已展开的子菜单内容高度变化（例如连续快速关闭窗口）时，保持顶边不动并钳制到屏幕可见区，避免下一行关闭按钮相对指针跳动。
+    public static func anchoredPopoverFrame(
+        currentFrame: CGRect,
+        fallbackFrame: CGRect,
+        popoverSize: CGSize,
+        in visibleFrame: CGRect
+    ) -> CGRect {
+        let minY = visibleFrame.minY + 8
+        let maxY = max(minY, visibleFrame.maxY - popoverSize.height - 8)
+        let desiredY = currentFrame.maxY - popoverSize.height
+        let y = min(max(desiredY, minY), maxY)
+        return CGRect(
+            x: fallbackFrame.minX.rounded(),
+            y: y.rounded(),
+            width: popoverSize.width,
+            height: popoverSize.height
+        )
+    }
+
     /// 为单窗口应用悬停时计算轻量应用名称气泡在 Cocoa 屏幕坐标系下的 frame。
     public static func badgeFrame(
         wheelFrame: CGRect,

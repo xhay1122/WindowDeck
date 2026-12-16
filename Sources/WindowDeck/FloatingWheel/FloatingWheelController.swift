@@ -566,6 +566,9 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
             view.onSelectWindow = { [weak self] window in
                 self?.focusAndDismissAuxiliary(window: window)
             }
+            view.onCloseWindow = { [weak self] window in
+                self?.closeWindowFromPopover(window)
+            }
             view.onMouseInsideChanged = { [weak self] inside in
                 guard let self else { return }
                 self.isMouseInsidePopover = inside
@@ -588,6 +591,9 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
 
         let wasVisible = isPopoverVisible && popoverPanel.isVisible && popoverPanel.alphaValue > 0.05
         let isDifferentApp = popoverPID != slot.item.app.pid
+        if !wasVisible {
+            popoverView.clearTransientStates()
+        }
 
         let icon = circularAppIcon(for: slot.item.app)
         let size = popoverView.configure(
@@ -675,7 +681,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
             x: orb.panel.frame.minX + slot.center.x,
             y: orb.panel.frame.maxY - slot.center.y
         )
-        let targetFrame = FloatingWheelGeometry.popoverFrame(
+        let fallbackFrame = FloatingWheelGeometry.popoverFrame(
             nearSlotScreenCenter: slotCenter,
             wheelFrame: wheelRect,
             wheelDiameter: orb.wheelDiameter,
@@ -683,9 +689,28 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
             popoverSize: size,
             in: orb.screen.visibleFrame
         )
+        let targetFrame: CGRect
+        if isMouseInsidePopover, popoverPanel.isVisible {
+            targetFrame = FloatingWheelGeometry.anchoredPopoverFrame(
+                currentFrame: popoverPanel.frame,
+                fallbackFrame: fallbackFrame,
+                popoverSize: size,
+                in: orb.screen.visibleFrame
+            )
+        } else {
+            targetFrame = fallbackFrame
+        }
         popoverTargetFrame = targetFrame
-        popoverPanel.setFrame(targetFrame, display: true)
-        popoverPanel.invalidateShadow()
+        if popoverPanel.frame != targetFrame {
+            popoverPanel.setFrame(targetFrame, display: true)
+            popoverPanel.invalidateShadow()
+        }
+        popoverView.refreshHoverState(animated: false)
+        // 若关闭最末行导致面板向上收缩、指针落到面板外，交给稍宽松的延迟隐藏接管，避免常驻或瞬间消失。
+        if isMouseInsidePopover && !targetFrame.contains(NSEvent.mouseLocation) {
+            isMouseInsidePopover = false
+            schedulePopoverHide(delay: 0.45)
+        }
     }
 
     private func schedulePopoverHide(delay: TimeInterval = 0.26) {
@@ -720,6 +745,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
 
         guard isPopoverVisible else {
             popoverPanel?.orderOut(nil)
+            popoverView?.clearTransientStates()
             return
         }
         isPopoverVisible = false
@@ -729,6 +755,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         guard let popoverPanel else { return }
         guard animated && popoverPanel.isVisible else {
             popoverPanel.orderOut(nil)
+            popoverView?.clearTransientStates()
             return
         }
 
@@ -740,6 +767,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
             MainActor.assumeIsolated {
                 guard let self, self.popoverGeneration == gen else { return }
                 popoverPanel?.orderOut(nil)
+                self.popoverView?.clearTransientStates()
             }
         })
     }
@@ -883,12 +911,44 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         return (item.app.name, nil)
     }
 
-    // MARK: 窗口聚焦
+    // MARK: 窗口聚焦与快速关闭
 
     private func focusAndDismissAuxiliary(window: WindowInfo) {
         hidePopover(animated: true)
         hideBadge(animated: true)
         catalog.perform(.focus(precise: settings.preciseFocus), on: window)
+    }
+
+    private func closeWindowFromPopover(_ window: WindowInfo) {
+        popoverHideWorkItem?.cancel()
+        popoverHideWorkItem = nil
+
+        catalog.perform(.close, on: window) { [weak self] ok in
+            guard let self else { return }
+            guard ok else {
+                self.popoverView?.clearClosingState(for: window.id, shake: true)
+                return
+            }
+            // 应用弹出“是否保存”等表单时自动聚焦该窗口以便处理；若窗口未关闭则恢复可交互态。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.catalog.window(window.id) != nil else { return }
+                    self.catalog.windowHasSheet(window) { [weak self] hasSheet in
+                        guard let self else { return }
+                        if hasSheet {
+                            self.focusAndDismissAuxiliary(window: window)
+                        } else {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+                                MainActor.assumeIsolated {
+                                    guard let self, self.catalog.window(window.id) != nil else { return }
+                                    self.popoverView?.clearClosingState(for: window.id, shake: false)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private func orb(for view: FloatingWheelView) -> OrbInstance? {

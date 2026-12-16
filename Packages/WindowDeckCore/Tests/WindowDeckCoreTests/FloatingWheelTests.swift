@@ -227,4 +227,31 @@ struct FloatingWheelTests {
         #expect(FloatingWheelGeometry.isPointInPopoverCorridor(point: CGPoint(x: 470, y: 380), from: anchor, to: leftPopover))
         #expect(!FloatingWheelGeometry.isPointInPopoverCorridor(point: CGPoint(x: 530, y: 400), from: anchor, to: leftPopover))
     }
+
+    @Test func anchoredPopoverFramePreservesTopEdgeOnResize() {
+        let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let current = CGRect(x: 560, y: 400, width: 340, height: 180)
+        let fallback = CGRect(x: 560, y: 416, width: 340, height: 148)
+
+        let shrunk = FloatingWheelGeometry.anchoredPopoverFrame(
+            currentFrame: current,
+            fallbackFrame: fallback,
+            popoverSize: CGSize(width: 340, height: 148),
+            in: visible
+        )
+        #expect(shrunk.maxY == current.maxY)
+        #expect(shrunk.height == 148)
+        #expect(shrunk.minX == fallback.minX)
+
+        // 列表增长且底部超出可见区时，自动向上抬升以保持在屏幕内。
+        let nearBottom = CGRect(x: 560, y: 20, width: 340, height: 120)
+        let grown = FloatingWheelGeometry.anchoredPopoverFrame(
+            currentFrame: nearBottom,
+            fallbackFrame: CGRect(x: 560, y: 40, width: 340, height: 220),
+            popoverSize: CGSize(width: 340, height: 220),
+            in: visible
+        )
+        #expect(grown.minY >= visible.minY + 8)
+        #expect(grown.maxY <= visible.maxY - 8)
+    }
 }

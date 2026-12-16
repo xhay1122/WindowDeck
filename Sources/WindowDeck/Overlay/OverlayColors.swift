@@ -146,6 +146,25 @@ enum OverlayColors {
         dynamic(dark: NSColor.white.withAlphaComponent(0.10), light: NSColor.black.withAlphaComponent(0.08))
     }
 
+    /// 悬浮球多窗口列表行尾关闭按钮底色（行悬停 / 按钮悬停 / 按下）。
+    static var wheelRowCloseFill: NSColor {
+        dynamic(dark: NSColor.white.withAlphaComponent(0.10), light: NSColor.black.withAlphaComponent(0.06))
+    }
+
+    static var wheelRowCloseHoverFill: NSColor {
+        dynamic(
+            dark: NSColor(srgbRed: 1.0, green: 0.34, blue: 0.31, alpha: 0.88),
+            light: NSColor(srgbRed: 0.94, green: 0.26, blue: 0.23, alpha: 0.92)
+        )
+    }
+
+    static var wheelRowClosePressedFill: NSColor {
+        dynamic(
+            dark: NSColor(srgbRed: 0.84, green: 0.22, blue: 0.20, alpha: 0.96),
+            light: NSColor(srgbRed: 0.78, green: 0.18, blue: 0.16, alpha: 0.98)
+        )
+    }
+
     // MARK: 顶部多桌面条（仿系统调度中心）
 
     /// 多桌面条顶部磨砂底衬，区分于下方牌堆区域。
