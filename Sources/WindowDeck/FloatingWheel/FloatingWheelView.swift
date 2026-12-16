@@ -36,6 +36,9 @@ final class FloatingWheelView: NSView {
     private var pressedPagePill = false
     private var isAnimatingTransition = false
     private var transitionToken: UInt64 = 0
+    private var hasAppliedActiveVisuals = false
+    private var lastVisualActiveState: Bool?
+    private var lastAppliedIdleOpacity: CGFloat?
 
     // MARK: 视图层级
 
@@ -57,6 +60,7 @@ final class FloatingWheelView: NSView {
     private var scrollAccumulator: CGFloat = 0
 
     private static let smoothCurve = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+    private static let idleSettleCurve = CAMediaTimingFunction(name: .easeInEaseOut)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -92,6 +96,7 @@ final class FloatingWheelView: NSView {
 
         wheelBlur.addSubview(glassOverlay)
 
+        emptyGlyph.wantsLayer = true
         emptyGlyph.image = NSImage(systemSymbolName: "circle.hexagongrid.fill", accessibilityDescription: "WindowDeck")
         emptyGlyph.symbolConfiguration = .init(pointSize: 14, weight: .medium)
         emptyGlyph.imageScaling = .scaleProportionallyDown
@@ -188,14 +193,15 @@ final class FloatingWheelView: NSView {
     /// 首次显示时的柔和入场动画。
     func playAppearanceAnimation(reduceMotion: Bool) {
         self.reduceMotion = reduceMotion
-        let targetAlpha: CGFloat = isVisuallyActive ? 1.0 : idleOpacity
-        contentRoot.alphaValue = 0
+        let active = isVisuallyActive
+        let targetAlpha: CGFloat = active ? 1.0 : idleOpacity
+        hasAppliedActiveVisuals = true
+        lastVisualActiveState = active
+        lastAppliedIdleOpacity = idleOpacity
+        applyAlpha(0, animated: false, duration: 0, timing: Self.smoothCurve)
 
         if reduceMotion {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.14
-                contentRoot.animator().alphaValue = targetAlpha
-            }
+            applyAlpha(targetAlpha, animated: true, duration: 0.14, timing: Self.idleSettleCurve)
             return
         }
 
@@ -219,11 +225,7 @@ final class FloatingWheelView: NSView {
             layer.add(spring, forKey: "appearScale")
         }
 
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.22
-            ctx.timingFunction = Self.smoothCurve
-            contentRoot.animator().alphaValue = targetAlpha
-        }
+        applyAlpha(targetAlpha, animated: true, duration: 0.22, timing: Self.smoothCurve)
     }
 
     /// 离屏渲染预览辅助接口：设置悬停槽位与激活外观。
@@ -231,7 +233,7 @@ final class FloatingWheelView: NSView {
         isMouseInside = active
         hoveredSlotPID = hoveredPID
         applySlotHoverVisuals(animated: false)
-        updateActiveVisuals(animated: false)
+        updateActiveVisuals(animated: false, force: true)
     }
 
     // MARK: 几何计算
@@ -346,7 +348,6 @@ final class FloatingWheelView: NSView {
             endWheelRect: endWheelRect,
             completion: completion
         )
-        updateColors(animated: false)
         updateActiveVisuals(animated: false)
     }
 
@@ -675,6 +676,15 @@ final class FloatingWheelView: NSView {
         guard isMouseInside, !isDragging, let window else { return }
         let screenPoint = NSEvent.mouseLocation
         let windowPoint = window.convertPoint(fromScreen: screenPoint)
+        let local = convert(windowPoint, from: nil)
+        guard isLocalPointInInteractiveArea(local) else {
+            isMouseInside = false
+            pagePill.setHovered(false)
+            updateActiveVisuals(animated: true)
+            clearHover()
+            delegate?.wheelView(self, mouseInsideChanged: false)
+            return
+        }
         if let hitSlot = slotView(at: windowPoint) {
             if hoveredSlotPID != hitSlot.slot.item.app.pid {
                 handleSlotHover(slot: hitSlot.slot, hovered: true)
@@ -684,35 +694,117 @@ final class FloatingWheelView: NSView {
         }
     }
 
-    private func updateActiveVisuals(animated: Bool) {
-        let targetAlpha: CGFloat = isVisuallyActive ? 1.0 : idleOpacity
-        if animated {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = reduceMotion ? 0.1 : 0.18
-                ctx.timingFunction = Self.smoothCurve
-                contentRoot.animator().alphaValue = targetAlpha
-            }
-        } else {
-            contentRoot.alphaValue = targetAlpha
-        }
-        updateColors(animated: animated)
+    /// 仅当本视图作为独立悬浮球面板的直接 contentView 时，通过 window.alphaValue 统一驱动透明度；
+    /// WindowServer 窗口级透明度可与 behindWindow NSVisualEffectView 顺滑合成，避免图层 groupOpacity 跳变。
+    /// 离屏预览（嵌入画布而非面板根视图）自动回退到 contentRoot.alphaValue。
+    private var hostedWindow: NSWindow? {
+        guard let window, window.contentView === self else { return nil }
+        return window
     }
 
-    private func updateColors(animated: Bool) {
+    private func applyAlpha(_ alpha: CGFloat, animated: Bool, duration: CFTimeInterval, timing: CAMediaTimingFunction) {
+        if let hostedWindow {
+            if contentRoot.alphaValue != 1.0 {
+                contentRoot.alphaValue = 1.0
+            }
+            if animated {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = duration
+                    ctx.timingFunction = timing
+                    hostedWindow.animator().alphaValue = alpha
+                }
+            } else {
+                hostedWindow.alphaValue = alpha
+            }
+        } else {
+            if animated {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = duration
+                    ctx.timingFunction = timing
+                    contentRoot.animator().alphaValue = alpha
+                }
+            } else {
+                contentRoot.alphaValue = alpha
+            }
+        }
+    }
+
+    private func updateActiveVisuals(animated: Bool, force: Bool = false) {
+        let active = isVisuallyActive
+        let targetAlpha: CGFloat = active ? 1.0 : idleOpacity
+
+        if !force,
+           hasAppliedActiveVisuals,
+           lastVisualActiveState == active,
+           (active || lastAppliedIdleOpacity == idleOpacity) {
+            return
+        }
+
+        let wasActive = lastVisualActiveState
+        hasAppliedActiveVisuals = true
+        lastVisualActiveState = active
+        lastAppliedIdleOpacity = idleOpacity
+
+        // 悬停进入保持干脆灵敏；从 hover 回到空闲采用舒缓的 easeInEaseOut 过渡，让退场变化清晰丝滑。
+        let isTransitioningToIdle = (wasActive == true && !active)
+        let duration: CFTimeInterval
+        let timing: CAMediaTimingFunction
+        if isTransitioningToIdle {
+            duration = reduceMotion ? 0.20 : 0.38
+            timing = Self.idleSettleCurve
+        } else {
+            duration = reduceMotion ? 0.10 : 0.18
+            timing = Self.smoothCurve
+        }
+
+        applyAlpha(targetAlpha, animated: animated, duration: duration, timing: timing)
+        updateColors(animated: animated, duration: duration, timing: timing)
+    }
+
+    private func updateColors(
+        animated: Bool,
+        duration: CFTimeInterval = 0.16,
+        timing: CAMediaTimingFunction? = nil
+    ) {
+        let timing = timing ?? Self.smoothCurve
         let isDark = effectiveAppearance.isDark
         let borderColor = resolvedCGColor(isVisuallyActive ? SurfaceColors.wheelOuterBorderActive : SurfaceColors.wheelOuterBorder)
         if animated, let layer = wheelContainer.layer {
-            animateLayerProperty(layer, keyPath: "borderColor", from: layer.presentation()?.borderColor ?? layer.borderColor as Any, to: borderColor, duration: 0.16, timing: Self.smoothCurve, key: "borderColor")
+            animateLayerProperty(layer, keyPath: "borderColor", from: layer.presentation()?.borderColor ?? layer.borderColor as Any, to: borderColor, duration: duration, timing: timing, key: "borderColor")
         } else {
+            wheelContainer.layer?.removeAnimation(forKey: "borderColor")
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             wheelContainer.layer?.borderColor = borderColor
+            CATransaction.commit()
         }
 
         applyShadowState(lifted: isDragging, isDark: isDark, animated: animated)
 
         glassOverlay.updateColors()
-        emptyGlyph.contentTintColor = SurfaceColors.text(alpha: isVisuallyActive ? 0.88 : 0.68)
-        centerAnchor.layer?.backgroundColor = resolvedCGColor(SurfaceColors.text(alpha: isVisuallyActive ? 0.28 : 0.16))
-        pagePill.updateColors()
+
+        let glyphTint = SurfaceColors.text(alpha: isVisuallyActive ? 0.88 : 0.68)
+        if animated && !emptyGlyph.isHidden, let glyphLayer = emptyGlyph.layer {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = duration
+            fade.timingFunction = timing
+            glyphLayer.add(fade, forKey: "emptyGlyphTint")
+        }
+        emptyGlyph.contentTintColor = glyphTint
+
+        let anchorColor = resolvedCGColor(SurfaceColors.text(alpha: isVisuallyActive ? 0.28 : 0.16))
+        if animated && !centerAnchor.isHidden, let anchorLayer = centerAnchor.layer {
+            animateLayerProperty(anchorLayer, keyPath: "backgroundColor", from: anchorLayer.presentation()?.backgroundColor ?? anchorLayer.backgroundColor as Any, to: anchorColor, duration: duration, timing: timing, key: "anchorBG")
+        } else {
+            centerAnchor.layer?.removeAnimation(forKey: "anchorBG")
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            centerAnchor.layer?.backgroundColor = anchorColor
+            CATransaction.commit()
+        }
+
+        pagePill.updateColors(animated: false)
     }
 
     private func applyShadowState(lifted: Bool, isDark: Bool, animated: Bool) {
@@ -724,14 +816,22 @@ final class FloatingWheelView: NSView {
         let targetOffset = CGSize(width: 0, height: lifted ? 4.5 : 2.5)
 
         if animated && !reduceMotion {
-            let duration: CFTimeInterval = 0.18
-            animateLayerProperty(layer, keyPath: "shadowOpacity", from: layer.presentation()?.shadowOpacity ?? layer.shadowOpacity, to: targetOpacity, duration: duration, timing: Self.smoothCurve, key: "shadowOpacity")
-            animateLayerProperty(layer, keyPath: "shadowRadius", from: layer.presentation()?.shadowRadius ?? layer.shadowRadius, to: targetRadius, duration: duration, timing: Self.smoothCurve, key: "shadowRadius")
-            animateLayerProperty(layer, keyPath: "shadowOffset", from: NSValue(size: layer.presentation()?.shadowOffset ?? layer.shadowOffset), to: NSValue(size: targetOffset), duration: duration, timing: Self.smoothCurve, key: "shadowOffset")
+            if abs(layer.shadowOpacity - targetOpacity) > 0.001 || abs(layer.shadowRadius - targetRadius) > 0.01 || layer.shadowOffset != targetOffset {
+                let duration: CFTimeInterval = 0.18
+                animateLayerProperty(layer, keyPath: "shadowOpacity", from: layer.presentation()?.shadowOpacity ?? layer.shadowOpacity, to: targetOpacity, duration: duration, timing: Self.smoothCurve, key: "shadowOpacity")
+                animateLayerProperty(layer, keyPath: "shadowRadius", from: layer.presentation()?.shadowRadius ?? layer.shadowRadius, to: targetRadius, duration: duration, timing: Self.smoothCurve, key: "shadowRadius")
+                animateLayerProperty(layer, keyPath: "shadowOffset", from: NSValue(size: layer.presentation()?.shadowOffset ?? layer.shadowOffset), to: NSValue(size: targetOffset), duration: duration, timing: Self.smoothCurve, key: "shadowOffset")
+            }
         } else {
+            layer.removeAnimation(forKey: "shadowOpacity")
+            layer.removeAnimation(forKey: "shadowRadius")
+            layer.removeAnimation(forKey: "shadowOffset")
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             layer.shadowOpacity = targetOpacity
             layer.shadowRadius = targetRadius
             layer.shadowOffset = targetOffset
+            CATransaction.commit()
         }
     }
 
@@ -820,11 +920,14 @@ final class FloatingWheelView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        let wasMouseInside = isMouseInside
         isMouseInside = false
         pagePill.setHovered(false)
         updateActiveVisuals(animated: true)
         clearHover()
-        delegate?.wheelView(self, mouseInsideChanged: false)
+        if wasMouseInside {
+            delegate?.wheelView(self, mouseInsideChanged: false)
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -833,6 +936,8 @@ final class FloatingWheelView: NSView {
         dragInitialOrigin = window?.frame.origin ?? .zero
         isDragging = false
         pressedPagePill = false
+        let wasMouseInside = isMouseInside
+        isMouseInside = true
 
         let local = convert(event.locationInWindow, from: nil)
         if page.pageCount > 1 && pagePill.frame.insetBy(dx: -4, dy: -4).contains(local) {
@@ -844,7 +949,10 @@ final class FloatingWheelView: NSView {
         } else {
             pressedSlotPID = nil
         }
-        updateActiveVisuals(animated: false)
+        updateActiveVisuals(animated: true)
+        if !wasMouseInside {
+            delegate?.wheelView(self, mouseInsideChanged: true)
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -880,17 +988,30 @@ final class FloatingWheelView: NSView {
         pressedSlotPID = nil
         pressedPagePill = false
 
+        let local = convert(event.locationInWindow, from: nil)
+        let pointerInside = isLocalPointInInteractiveArea(local)
+
         if wasDragging {
             setDragLift(false)
+            isMouseInside = pointerInside
             updateActiveVisuals(animated: true)
+            if pointerInside {
+                refreshHoverUnderCurrentMouse()
+            } else {
+                delegate?.wheelView(self, mouseInsideChanged: false)
+            }
             delegate?.wheelViewDidEndDrag(self)
             return
         }
 
-        updateActiveVisuals(animated: true)
+        if isMouseInside != pointerInside {
+            isMouseInside = pointerInside
+            updateActiveVisuals(animated: true)
+            delegate?.wheelView(self, mouseInsideChanged: pointerInside)
+            if !pointerInside { clearHover() }
+        }
 
         if clickedPill && page.pageCount > 1 {
-            let local = convert(event.locationInWindow, from: nil)
             if pagePill.frame.insetBy(dx: -6, dy: -6).contains(local) {
                 delegate?.wheelView(self, didScrollPages: 1)
                 return
@@ -1081,10 +1202,10 @@ private final class PagePillView: NSView {
         }
     }
 
-    func setHovered(_ hovered: Bool) {
+    func setHovered(_ hovered: Bool, animated: Bool = true) {
         guard isHovered != hovered else { return }
         isHovered = hovered
-        updateColors()
+        updateColors(animated: animated)
     }
 
     func animateFlip() {
@@ -1107,9 +1228,24 @@ private final class PagePillView: NSView {
         layer.add(spring, forKey: "pillBounce")
     }
 
-    func updateColors() {
+    func updateColors(animated: Bool = false) {
         let isDark = effectiveAppearance.isDark
-        layer?.backgroundColor = resolvedCGColor(isHovered ? SurfaceColors.wheelPagePillHoverFill : SurfaceColors.wheelPagePillFill)
+        let targetBG = resolvedCGColor(isHovered ? SurfaceColors.wheelPagePillHoverFill : SurfaceColors.wheelPagePillFill)
+        if animated, let layer {
+            let anim = CABasicAnimation(keyPath: "backgroundColor")
+            anim.fromValue = layer.presentation()?.backgroundColor ?? layer.backgroundColor
+            anim.toValue = targetBG
+            anim.duration = 0.18
+            anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.backgroundColor = targetBG
+            layer.add(anim, forKey: "pillBG")
+        } else {
+            layer?.removeAnimation(forKey: "pillBG")
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer?.backgroundColor = targetBG
+            CATransaction.commit()
+        }
         layer?.borderColor = resolvedCGColor(SurfaceColors.wheelOuterBorderActive)
         layer?.shadowOpacity = isDark ? 0.38 : 0.16
         label.textColor = SurfaceColors.text(alpha: isHovered ? 0.98 : 0.88)
@@ -1384,8 +1520,8 @@ private final class WheelSlotView: NSView {
         let targetBG = resolvedCGColor(bgColor)
         let targetBorder = resolvedCGColor(borderColor)
 
-        if animated && !reduceMotion, let layer = hoverCircle.layer {
-            let duration: CFTimeInterval = 0.14
+        if animated, let layer = hoverCircle.layer {
+            let duration: CFTimeInterval = isHovered ? 0.14 : 0.18
             let timing = CAMediaTimingFunction(name: .easeOut)
             let bgAnim = CABasicAnimation(keyPath: "backgroundColor")
             bgAnim.fromValue = layer.presentation()?.backgroundColor ?? layer.backgroundColor
@@ -1403,8 +1539,13 @@ private final class WheelSlotView: NSView {
             layer.borderColor = targetBorder
             layer.add(borderAnim, forKey: "hoverBorder")
         } else {
+            hoverCircle.layer?.removeAnimation(forKey: "hoverBG")
+            hoverCircle.layer?.removeAnimation(forKey: "hoverBorder")
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             hoverCircle.layer?.backgroundColor = targetBG
             hoverCircle.layer?.borderColor = targetBorder
+            CATransaction.commit()
         }
 
         iconShadowView.layer?.shadowOpacity = effectiveAppearance.isDark ? 0.28 : 0.16
@@ -1456,7 +1597,7 @@ private final class WheelSlotView: NSView {
             let anim = CABasicAnimation(keyPath: "transform")
             anim.fromValue = NSValue(caTransform3D: currentTransform)
             anim.toValue = NSValue(caTransform3D: targetTransform)
-            anim.duration = isPressed ? 0.10 : 0.16
+            anim.duration = isPressed ? 0.10 : 0.22
             anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
             targetLayer.add(anim, forKey: "hoverScale")
         }

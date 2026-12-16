@@ -777,7 +777,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         }
 
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = reduceMotion ? 0.08 : 0.12
+            ctx.duration = reduceMotion ? 0.10 : 0.16
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             popoverPanel.animator().alphaValue = 0
         }, completionHandler: { [weak self, weak popoverPanel] in
@@ -896,7 +896,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         let endFrame = badgePanel.frame.offsetBy(dx: 0, dy: retractY)
 
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = reduceMotion ? 0.08 : 0.12
+            ctx.duration = reduceMotion ? 0.10 : 0.16
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             badgePanel.animator().setFrame(endFrame, display: true)
             badgePanel.animator().alphaValue = 0
