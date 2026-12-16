@@ -29,6 +29,11 @@ enum OverlayColors {
     /// 浅色下用中灰而不是白色：窗口缩略图大多是白底，背景再被提亮会和卡片糊在一起。
     static var dim: NSColor { dynamic(dark: .black, light: NSColor(white: 0.35, alpha: 1)) }
 
+    /// 预模糊壁纸底衬之上的磨砂着色层：对齐 `.fullScreenUI` 在深/浅色下的对比度，避免极亮/极暗壁纸导致文字难辨。
+    static var wallpaperFrostTint: NSColor {
+        dynamic(dark: NSColor(white: 0.06, alpha: 0.24), light: NSColor(white: 0.94, alpha: 0.56))
+    }
+
     /// 窗口卡片底色（Deck 与 Exposé 共用）。
     static var cardBackground: NSColor { dynamic(dark: NSColor(white: 0.17, alpha: 1), light: NSColor(white: 0.97, alpha: 1)) }
 

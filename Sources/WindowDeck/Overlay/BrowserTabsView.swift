@@ -74,6 +74,14 @@ final class BrowserTabsView: NSView {
     private(set) var selectedKey: BrowserTabKey?
     private var hoveredKey: BrowserTabKey?
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -307,6 +315,7 @@ final class TabGroupHeaderView: NSView {
 
     init() {
         super.init(frame: .zero)
+        wantsLayer = true
         iconView.wantsLayer = true
         iconView.symbolConfiguration = .init(pointSize: 14, weight: .medium)
         iconView.contentTintColor = OverlayColors.text(alpha: 0.8)

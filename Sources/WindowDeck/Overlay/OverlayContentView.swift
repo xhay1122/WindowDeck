@@ -147,6 +147,160 @@ final class OverlayCanvasView: NSView {
     }
 }
 
+/// 承载牌堆滚动区与左右相邻桌面轮播页的独立图层容器。
+private final class FlippedDeckStageView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// 预渲染的相邻桌面快照页：在 3/4 指水平滑动切桌面时与当前桌面并排 1:1 跟手滑入，做到与系统调度中心一致的丝滑无缝切换。
+@MainActor
+private final class SpaceDeckPageView: NSView {
+    private struct CardSig: Equatable {
+        let id: CGWindowID
+        let title: FormattedTitle
+        let frame: CGRect
+        let depth: Int
+        let isOverflow: Bool
+        let style: CardStyle
+        let isMinimized: Bool
+        let isFullscreen: Bool
+        let isHidden: Bool
+        let isUnresponsive: Bool
+    }
+
+    private struct HeaderSig: Equatable {
+        let pid: pid_t
+        let name: String
+        let windowCount: Int
+        let frame: CGRect
+    }
+
+    private struct PageSig: Equatable {
+        let spaceID: UInt64
+        let width: Int
+        let height: Int
+        let aspectMode: DeckAspectMode
+        let titleStyle: TitleStyle
+        let cards: [CardSig]
+        let headers: [HeaderSig]
+        let labelTexts: [String]
+        let overflowTexts: [String]
+    }
+
+    let spaceID: UInt64
+    private var cards: [CGWindowID: CardView] = [:]
+    private var lastSignature: PageSig?
+
+    init(spaceID: UInt64) {
+        self.spaceID = spaceID
+        super.init(frame: .zero)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    func configure(
+        panels: [(pid: pid_t, frame: CGRect)],
+        tiles: [(pid: pid_t, frame: CGRect)],
+        cardSpecs: [(window: WindowInfo, app: AppInfo, title: FormattedTitle, style: CardStyle, frame: CGRect, depth: Int, isOverflow: Bool)],
+        headerSpecs: [(app: AppInfo, frame: CGRect, windowCount: Int, alignment: NSTextAlignment)],
+        labelSpecs: [(text: String, frame: CGRect, size: CGFloat, alpha: CGFloat, background: Bool)],
+        overflowSpecs: [(text: String, frame: CGRect)],
+        settings: AppSettings,
+        cardAspectMode: DeckAspectMode,
+        thumbnails: ThumbnailService
+    ) {
+        let sig = PageSig(
+            spaceID: spaceID,
+            width: Int(bounds.width.rounded()),
+            height: Int(bounds.height.rounded()),
+            aspectMode: cardAspectMode,
+            titleStyle: settings.titleStyle,
+            cards: cardSpecs.map {
+                CardSig(
+                    id: $0.window.id,
+                    title: $0.title,
+                    frame: $0.frame,
+                    depth: $0.depth,
+                    isOverflow: $0.isOverflow,
+                    style: $0.style,
+                    isMinimized: $0.window.isMinimized,
+                    isFullscreen: $0.window.isFullscreen,
+                    isHidden: $0.app.isHidden,
+                    isUnresponsive: $0.app.isUnresponsive
+                )
+            },
+            headers: headerSpecs.map { HeaderSig(pid: $0.app.pid, name: $0.app.name, windowCount: $0.windowCount, frame: $0.frame) },
+            labelTexts: labelSpecs.map(\.text),
+            overflowTexts: overflowSpecs.map(\.text)
+        )
+        if sig == lastSignature {
+            for (wid, card) in cards where !card.hasThumbnail {
+                if let img = thumbnails.cached(wid) {
+                    card.setThumbnail(img, animated: false)
+                }
+            }
+            return
+        }
+        lastSignature = sig
+
+        subviews.forEach { $0.removeFromSuperview() }
+        cards.removeAll()
+
+        for (_, frame) in panels {
+            let panel = PanelBackgroundView()
+            panel.frame = frame
+            addSubview(panel)
+        }
+        for (pid, frame) in tiles {
+            let tile = AppTileView(pid: pid)
+            tile.frame = frame
+            addSubview(tile)
+        }
+        for spec in cardSpecs {
+            // 预览页滑入屏幕中央后即成为当前桌面，不显示多余的「其他桌面」角标，确保切换落地时零像素跳变。
+            var w = spec.window
+            w.isOnCurrentSpace = true
+            let card = CardView(window: w, app: spec.app, title: spec.title, style: spec.style, settings: settings)
+            card.thumbnailAspectMode = cardAspectMode
+            card.deckDepth = spec.depth
+            card.isOverflow = spec.isOverflow
+            card.frame = spec.frame
+            card.alphaValue = spec.isOverflow ? 0 : 1
+            if spec.style != .row {
+                card.setThumbnail(thumbnails.cached(w.id), animated: false)
+            }
+            addSubview(card)
+            if card.needsLayout { card.layoutSubtreeIfNeeded() }
+            cards[w.id] = card
+        }
+        for spec in headerSpecs {
+            let header = AppHeaderView(app: spec.app, windowCount: spec.windowCount, alignment: spec.alignment)
+            header.frame = spec.frame
+            addSubview(header)
+            header.layoutSubtreeIfNeeded()
+        }
+        for spec in labelSpecs {
+            let label = OverlayLabel(text: spec.text, size: spec.size, alpha: spec.alpha, background: spec.background)
+            label.frame = spec.frame
+            addSubview(label)
+        }
+        for spec in overflowSpecs {
+            let badge = BadgeView(text: spec.text)
+            let w = badge.fittingWidth
+            badge.frame = CGRect(x: spec.frame.maxX - w, y: spec.frame.minY, width: w, height: 22)
+            addSubview(badge)
+        }
+    }
+
+    func updateThumbnail(_ id: CGWindowID, image: CGImage) {
+        cards[id]?.setThumbnail(image, animated: false)
+    }
+}
+
 /// 一块屏幕上的覆盖层内容：背景、牌堆 / 窗口卡片、键盘与鼠标交互。
 final class OverlayContentView: NSView {
     enum Animation {
@@ -242,6 +396,13 @@ final class OverlayContentView: NSView {
         var browserSystemWindows: [WindowInfo] = []
     }
 
+    private struct PendingSpaceCommit {
+        let targetSpaceID: UInt64
+        let direction: Int
+        let targetOffset: CGFloat
+        let generation: UInt64
+    }
+
     weak var delegate: OverlayContentDelegate?
     let screen: NSScreen
     private(set) var context: OverlayContext
@@ -250,13 +411,34 @@ final class OverlayContentView: NSView {
     private let wallpapers: WallpaperService
 
     private let effectView = NSVisualEffectView()
+    private let wallpaperBackdropView = FlippedDeckStageView()
+    private let wallpaperFrostLayer = CALayer()
     private let dimView = NSView()
     private let spacesBarView = SpacesBarView()
+    private let deckStageView = FlippedDeckStageView()
+    private let carouselTrackView = FlippedDeckStageView()
     private let scrollView = NSScrollView()
     private let canvas = OverlayCanvasView()
     private let tabsView = BrowserTabsView()
     private let tabPreviewPane = BrowserTabPreviewPane()
     private var spacesBarHeight: CGFloat = 0
+    private var lastActiveSpaceID: UInt64?
+    private var currentWallpaperBackdropImage: CGImage?
+    private var hasPresented = false
+
+    // 1:1 多桌面轮播状态
+    private var neighborPageCache: [UInt64: SpaceDeckPageView] = [:]
+    private weak var mountedPrevPage: SpaceDeckPageView?
+    private weak var mountedNextPage: SpaceDeckPageView?
+    private var carouselOffset: CGFloat = 0
+    private var swipeBaseOffset: CGFloat = 0
+    private var isFollowingHorizontalSwipe = false
+    private var isCarouselSpringAnimating = false
+    private var carouselAnimationGen: UInt64 = 0
+    private var pendingSpaceCommit: PendingSpaceCommit?
+    private var deferredCommittedContext: OverlayContext?
+    private var commitRollbackWorkItem: DispatchWorkItem?
+    private var neighborPrewarmWorkItem: DispatchWorkItem?
 
     private var model = Model()
     private var cards: [CGWindowID: CardView] = [:]
@@ -298,12 +480,23 @@ final class OverlayContentView: NSView {
         super.init(frame: NSRect(origin: .zero, size: screen.frame.size))
         wantsLayer = true
 
+        effectView.wantsLayer = true
         effectView.material = .fullScreenUI
         effectView.blendingMode = .behindWindow
         effectView.state = .active
+        wallpaperBackdropView.wantsLayer = true
+        wallpaperBackdropView.layer?.contentsGravity = .resizeAspectFill
+        wallpaperBackdropView.layer?.magnificationFilter = .linear
+        wallpaperBackdropView.layer?.masksToBounds = true
+        wallpaperFrostLayer.backgroundColor = resolvedCGColor(OverlayColors.wallpaperFrostTint)
+        wallpaperBackdropView.layer?.addSublayer(wallpaperFrostLayer)
+        wallpaperBackdropView.isHidden = true
         dimView.wantsLayer = true
         dimView.layer?.backgroundColor = resolvedCGColor(OverlayColors.dim)
 
+        deckStageView.wantsLayer = true
+        deckStageView.layer?.masksToBounds = true
+        carouselTrackView.wantsLayer = true
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = false
         scrollView.autohidesScrollers = true
@@ -313,7 +506,9 @@ final class OverlayContentView: NSView {
         canvas.wantsLayer = true
         spacesBarView.isHidden = true
 
-        [effectView, dimView, scrollView, spacesBarView].forEach(addSubview)
+        carouselTrackView.addSubview(scrollView)
+        deckStageView.addSubview(carouselTrackView)
+        [effectView, wallpaperBackdropView, dimView, deckStageView, spacesBarView].forEach(addSubview)
 
         spacesBarView.onSelectSpace = { [weak self] space, optionPressed in
             self?.handleSpaceSelection(space, optionPressed: optionPressed)
@@ -365,14 +560,30 @@ final class OverlayContentView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         dimView.layer?.backgroundColor = resolvedCGColor(OverlayColors.dim)
+        wallpaperFrostLayer.backgroundColor = resolvedCGColor(OverlayColors.wallpaperFrostTint)
     }
 
     override func layout() {
         super.layout()
         effectView.frame = bounds
+        wallpaperBackdropView.frame = bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        wallpaperFrostLayer.frame = wallpaperBackdropView.bounds
+        CATransaction.commit()
         dimView.frame = bounds
         spacesBarView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: spacesBarHeight)
-        scrollView.frame = CGRect(x: 0, y: spacesBarHeight, width: bounds.width, height: max(bounds.height - spacesBarHeight, 100))
+        let stageFrame = CGRect(x: 0, y: spacesBarHeight, width: bounds.width, height: max(bounds.height - spacesBarHeight, 100))
+        if deckStageView.frame != stageFrame {
+            deckStageView.frame = stageFrame
+        }
+        if carouselTrackView.frame != deckStageView.bounds {
+            carouselTrackView.frame = deckStageView.bounds
+        }
+        if scrollView.frame != carouselTrackView.bounds {
+            scrollView.frame = carouselTrackView.bounds
+        }
+        positionMountedNeighborPages()
     }
 
     private var settings: AppSettings { context.settings }
@@ -386,7 +597,7 @@ final class OverlayContentView: NSView {
         return settings.deck.defaultSpaceScope == .allSpaces ? .allSpaces : .currentSpace
     }
 
-    private var effectiveWindowIDs: Set<CGWindowID> {
+    private func effectiveWindowIDs(for filter: DeckSpaceFilter) -> Set<CGWindowID> {
         switch context.mode {
         case .deck:
             let currentSpaceID: UInt64? = settings.multiDisplay == .perScreen
@@ -394,7 +605,7 @@ final class OverlayContentView: NSView {
                 : nil
             return SpaceWindowFilter.filter(
                 windowIDs: context.windowIDs,
-                filter: context.activeSpaceFilter,
+                filter: filter,
                 currentSpaceID: currentSpaceID,
                 snapshot: context.snapshot
             )
@@ -404,6 +615,10 @@ final class OverlayContentView: NSView {
                 context.snapshot.windows[id]?.isOnCurrentSpace == true
             }
         }
+    }
+
+    private var effectiveWindowIDs: Set<CGWindowID> {
+        effectiveWindowIDs(for: context.activeSpaceFilter)
     }
 
     private func handleSpaceSelection(_ space: SpaceInfo, optionPressed: Bool) {
@@ -437,12 +652,18 @@ final class OverlayContentView: NSView {
     func present() {
         dimView.alphaValue = 0
         effectView.alphaValue = 0
+        wallpaperBackdropView.alphaValue = 0
         spacesBarView.alphaValue = 0
         apply(context: context, animation: reduceMotion ? .none : .flyIn)
+        hasPresented = true
         let duration = reduceMotion ? 0.12 : 0.18
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = duration
-            effectView.animator().alphaValue = 1
+            if !wallpaperBackdropView.isHidden {
+                wallpaperBackdropView.animator().alphaValue = 1
+            } else {
+                effectView.animator().alphaValue = 1
+            }
             dimView.animator().alphaValue = CGFloat(settings.appearance.dimOpacity)
             if !spacesBarView.isHidden {
                 spacesBarView.animator().alphaValue = 1
@@ -455,12 +676,24 @@ final class OverlayContentView: NSView {
                 canvas.animator().alphaValue = 1
             }
         }
+        scheduleAdjacentSpacePrewarm(delay: 0.24)
     }
 
     /// 收起：聚焦的卡片飞回窗口位置，其余淡出。
     func dismiss(focusing windowID: CGWindowID?, completion: @escaping @MainActor () -> Void) {
         pendingExpansion?.cancel()
         pendingPopup?.cancel()
+        commitRollbackWorkItem?.cancel()
+        commitRollbackWorkItem = nil
+        neighborPrewarmWorkItem?.cancel()
+        neighborPrewarmWorkItem = nil
+        pendingSpaceCommit = nil
+        deferredCommittedContext = nil
+        isFollowingHorizontalSwipe = false
+        carouselAnimationGen &+= 1
+        isCarouselSpringAnimating = false
+        mountedPrevPage?.isHidden = true
+        mountedNextPage?.isHidden = true
         fullTitlePopup?.removeFromSuperview()
         let reduce = reduceMotion
         NSAnimationContext.runAnimationGroup({ ctx in
@@ -468,6 +701,7 @@ final class OverlayContentView: NSView {
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
             ctx.allowsImplicitAnimation = true
             effectView.animator().alphaValue = 0
+            wallpaperBackdropView.animator().alphaValue = 0
             dimView.animator().alphaValue = 0
             spacesBarView.animator().alphaValue = 0
             for (id, card) in cards {
@@ -491,6 +725,22 @@ final class OverlayContentView: NSView {
 
     /// 内容变化（快照更新、切换 Exposé 应用、切桌面）。
     func update(context: OverlayContext, animation: Animation = .transition) {
+        if animation == .spaceSwitch, let pending = pendingSpaceCommit {
+            let incomingSpaceID = context.spaces.first(where: \.isCurrent)?.id
+            if incomingSpaceID == pending.targetSpaceID {
+                commitRollbackWorkItem?.cancel()
+                commitRollbackWorkItem = nil
+                if isCarouselSpringAnimating {
+                    // 弹簧仍在向目标桌面滑行：暂存新上下文，弹簧落定瞬间执行零跳变原子交接。
+                    deferredCommittedContext = context
+                    return
+                }
+                finalizePendingSpaceCommit(with: context)
+                return
+            }
+            // 系统切到了其他桌面：清理旧乐观提交，正常更新。
+            cancelPendingCarouselState(resetTransform: true)
+        }
         if !context.showsBrowserTabs {
             let sig = makeRenderSignature(for: context)
             if sig == lastRenderSignature {
@@ -504,6 +754,9 @@ final class OverlayContentView: NSView {
     func updateThumbnail(_ id: CGWindowID, image: CGImage) {
         cards[id]?.setThumbnail(image, animated: true)
         cardPool[id]?.setThumbnail(image, animated: false)
+        for page in neighborPageCache.values {
+            page.updateThumbnail(id, image: image)
+        }
         if !spacesBarView.isHidden {
             spacesBarView.updateThumbnail(id, image: image)
         }
@@ -513,11 +766,14 @@ final class OverlayContentView: NSView {
     }
 
     func updateWallpapers() {
-        guard !spacesBarView.isHidden else { return }
-        spacesBarView.updateWallpapers { [weak self] spaceID in
-            guard let self else { return nil }
-            return self.wallpapers.cachedWallpaper(for: spaceID, screen: self.screen)
+        if !spacesBarView.isHidden {
+            spacesBarView.updateWallpapers { [weak self] spaceID in
+                guard let self else { return nil }
+                return self.wallpapers.cachedWallpaper(for: spaceID, screen: self.screen)
+            }
         }
+        let displayedSpaceID = pendingSpaceCommit?.targetSpaceID ?? context.spaces.first(where: \.isCurrent)?.id
+        refreshBackdropAppearance(forSpaceID: displayedSpaceID, animated: false)
     }
 
     func refreshBrowserTabPreview() {
@@ -584,9 +840,421 @@ final class OverlayContentView: NSView {
         )
     }
 
+    // MARK: 预模糊壁纸底衬与 1:1 多桌面轮播
+
+    /// 牌堆模式优先使用预模糊壁纸替代全屏实时跨窗 `NSVisualEffectView`，
+    /// 切桌面期间彻底消除 5K 实时模糊开销与背后桌面窗口不同步拖影，观感与系统调度中心一致。
+    private func refreshBackdropAppearance(forSpaceID spaceID: UInt64?, animated: Bool) {
+        let blurred: CGImage? = context.mode == .deck
+            ? wallpapers.cachedBlurredWallpaper(for: spaceID, screen: screen, spaces: context.spaces)
+            : nil
+        guard let blurred else {
+            currentWallpaperBackdropImage = nil
+            wallpaperBackdropView.isHidden = true
+            wallpaperBackdropView.layer?.contents = nil
+            effectView.isHidden = false
+            if hasPresented { effectView.alphaValue = 1 }
+            return
+        }
+        let wasHidden = wallpaperBackdropView.isHidden
+        let imageChanged = currentWallpaperBackdropImage !== blurred
+        currentWallpaperBackdropImage = blurred
+        wallpaperBackdropView.isHidden = false
+        effectView.isHidden = true
+        if wasHidden && hasPresented {
+            wallpaperBackdropView.alphaValue = 1
+        }
+        guard imageChanged else { return }
+        if animated && !wasHidden && !reduceMotion, let layer = wallpaperBackdropView.layer {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.22
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(fade, forKey: "wallpaperFade")
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        wallpaperBackdropView.layer?.contents = blurred
+        CATransaction.commit()
+    }
+
+    private var canUseSpaceCarousel: Bool {
+        context.mode == .deck
+            && context.activeSpaceFilter == .currentSpace
+            && context.spaces.count > 1
+            && !reduceMotion
+    }
+
+    private var carouselStageWidth: CGFloat {
+        max(deckStageView.bounds.width, bounds.width, 1)
+    }
+
+    private var carouselPageStride: CGFloat {
+        HorizontalSwipePhysics.pageStride(for: carouselStageWidth)
+    }
+
+    private func scheduleAdjacentSpacePrewarm(delay: TimeInterval) {
+        neighborPrewarmWorkItem?.cancel()
+        guard canUseSpaceCarousel else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.canUseSpaceCarousel, !self.isFollowingHorizontalSwipe else { return }
+                self.neighborPrewarmWorkItem = nil
+                self.prepareAdjacentSpacePages(reveal: false)
+            }
+        }
+        neighborPrewarmWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// 预建并挂载当前桌面的左/右相邻桌面页；常态隐藏不参与合成，滑动瞬间零分配直接显露。
+    private func prepareAdjacentSpacePages(reveal: Bool) {
+        guard canUseSpaceCarousel else {
+            hideMountedNeighborPages()
+            return
+        }
+        let currentIndex = context.spaces.firstIndex(where: \.isCurrent) ?? 0
+        let prevSpace = currentIndex > 0 ? context.spaces[currentIndex - 1] : nil
+        let nextSpace = currentIndex + 1 < context.spaces.count ? context.spaces[currentIndex + 1] : nil
+        let validIDs = Set(context.spaces.map(\.id))
+        for id in Array(neighborPageCache.keys) where !validIDs.contains(id) {
+            neighborPageCache.removeValue(forKey: id)?.removeFromSuperview()
+        }
+
+        let prevPage = prevSpace.map { configuredNeighborPage(for: $0) }
+        let nextPage = nextSpace.map { configuredNeighborPage(for: $0) }
+
+        if mountedPrevPage !== prevPage {
+            mountedPrevPage?.removeFromSuperview()
+            mountedPrevPage = prevPage
+            if let prevPage { carouselTrackView.addSubview(prevPage) }
+        }
+        if mountedNextPage !== nextPage {
+            mountedNextPage?.removeFromSuperview()
+            mountedNextPage = nextPage
+            if let nextPage { carouselTrackView.addSubview(nextPage) }
+        }
+        positionMountedNeighborPages()
+        mountedPrevPage?.isHidden = !reveal
+        mountedNextPage?.isHidden = !reveal
+    }
+
+    private func configuredNeighborPage(for space: SpaceInfo) -> SpaceDeckPageView {
+        let page = neighborPageCache[space.id] ?? {
+            let p = SpaceDeckPageView(spaceID: space.id)
+            neighborPageCache[space.id] = p
+            return p
+        }()
+        let pageSize = carouselTrackView.bounds.size
+        if page.bounds.size != pageSize {
+            page.frame = CGRect(origin: page.frame.origin, size: pageSize)
+        }
+        let neighborModel = buildModel(spaceFilter: .space(space.id), treatAsCurrentSpace: true)
+        let cardAspectMode: DeckAspectMode = settings.deck.aspectMode
+        page.configure(
+            panels: neighborModel.panels,
+            tiles: neighborModel.tiles,
+            cardSpecs: neighborModel.cards.map { ($0.window, $0.app, $0.title, $0.style, $0.frame, $0.depth, $0.isOverflow) },
+            headerSpecs: neighborModel.headers.map { ($0.app, $0.frame, $0.windowCount, $0.alignment) },
+            labelSpecs: neighborModel.labels.map { ($0.text, $0.frame, $0.size, $0.alpha, $0.background) },
+            overflowSpecs: neighborModel.overflow.map { ($0.text, $0.frame) },
+            settings: settings,
+            cardAspectMode: cardAspectMode,
+            thumbnails: thumbnails
+        )
+        return page
+    }
+
+    private func positionMountedNeighborPages() {
+        let stageBounds = carouselTrackView.bounds
+        let stride = carouselPageStride
+        if let prev = mountedPrevPage {
+            let target = CGRect(x: -stride, y: 0, width: stageBounds.width, height: stageBounds.height)
+            if prev.frame != target { prev.frame = target }
+        }
+        if let next = mountedNextPage {
+            let target = CGRect(x: stride, y: 0, width: stageBounds.width, height: stageBounds.height)
+            if next.frame != target { next.frame = target }
+        }
+    }
+
+    private func hideMountedNeighborPages() {
+        mountedPrevPage?.isHidden = true
+        mountedNextPage?.isHidden = true
+    }
+
+    private func liveCarouselOffset() -> CGFloat {
+        if let live = carouselTrackView.layer?.presentation()?.value(forKeyPath: "transform.translation.x") as? CGFloat {
+            return live
+        }
+        return carouselOffset
+    }
+
+    private func setCarouselOffsetImmediate(_ offset: CGFloat) {
+        carouselOffset = offset
+        guard let layer = carouselTrackView.layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAnimation(forKey: "carouselSpring")
+        layer.setValue(offset, forKeyPath: "transform.translation.x")
+        CATransaction.commit()
+    }
+
+    private func animateCarouselSpring(
+        from startOffset: CGFloat,
+        to targetOffset: CGFloat,
+        velocityX: Double,
+        completion: (@MainActor () -> Void)? = nil
+    ) {
+        guard let layer = carouselTrackView.layer else {
+            carouselOffset = targetOffset
+            completion?()
+            return
+        }
+        carouselAnimationGen &+= 1
+        let gen = carouselAnimationGen
+        isCarouselSpringAnimating = true
+        carouselOffset = targetOffset
+
+        let initialVelocity = HorizontalSwipePhysics.springInitialVelocity(
+            velocityX: velocityX,
+            fromOffset: startOffset,
+            toOffset: targetOffset,
+            containerWidth: carouselStageWidth
+        )
+        // 临界阻尼弹簧（ζ ≈ 1.0）：携带离手初速度无回弹丝滑停稳，手感对齐原生调度中心。
+        let spring = CASpringAnimation(keyPath: "transform.translation.x")
+        spring.fromValue = startOffset
+        spring.toValue = targetOffset
+        spring.mass = 1.0
+        spring.stiffness = 300
+        spring.damping = 34.6
+        spring.initialVelocity = initialVelocity
+        spring.duration = min(spring.settlingDuration, 0.36)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.carouselAnimationGen == gen else { return }
+                self.isCarouselSpringAnimating = false
+                completion?()
+            }
+        }
+        layer.removeAnimation(forKey: "carouselSpring")
+        layer.setValue(targetOffset, forKeyPath: "transform.translation.x")
+        layer.add(spring, forKey: "carouselSpring")
+        CATransaction.commit()
+    }
+
+    private func cancelPendingCarouselState(resetTransform: Bool) {
+        commitRollbackWorkItem?.cancel()
+        commitRollbackWorkItem = nil
+        pendingSpaceCommit = nil
+        deferredCommittedContext = nil
+        isFollowingHorizontalSwipe = false
+        carouselAnimationGen &+= 1
+        isCarouselSpringAnimating = false
+        spacesBarView.setPreviewHighlightedSpaceID(nil)
+        if resetTransform {
+            setCarouselOffsetImmediate(0)
+            hideMountedNeighborPages()
+        }
+    }
+
+    /// 弹簧已落定到相邻桌面页且系统已确认切入该桌面：在单帧无动画事务内把实时 `scrollView` 无缝接管到原点，人眼零察觉。
+    private func finalizePendingSpaceCommit(with newContext: OverlayContext) {
+        commitRollbackWorkItem?.cancel()
+        commitRollbackWorkItem = nil
+        pendingSpaceCommit = nil
+        deferredCommittedContext = nil
+        isFollowingHorizontalSwipe = false
+        carouselAnimationGen &+= 1
+        isCarouselSpringAnimating = false
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        setCarouselOffsetImmediate(0)
+        hideMountedNeighborPages()
+        scrollView.contentView.scroll(to: .zero)
+        apply(context: newContext, animation: .none)
+        CATransaction.commit()
+        scheduleAdjacentSpacePrewarm(delay: 0.03)
+    }
+
+    private static var isNaturalSwipeDirection: Bool {
+        UserDefaults.standard.object(forKey: "com.apple.swipescrolldirection") as? Bool ?? true
+    }
+
+    /// 被动响应 3/4 指水平切桌面滑动：相邻桌面页与当前桌面 1:1 并排跟手滑动，抬指带初速度直达落定。
+    func handleHorizontalSwipe(_ event: HorizontalSwipeEvent) {
+        guard canUseSpaceCarousel else {
+            if isFollowingHorizontalSwipe || carouselOffset != 0 {
+                cancelPendingCarouselState(resetTransform: true)
+            }
+            return
+        }
+        let sign: Double = Self.isNaturalSwipeDirection ? 1 : -1
+        switch event {
+        case let .began(rawDX):
+            let dx = rawDX * sign
+            commitRollbackWorkItem?.cancel()
+            commitRollbackWorkItem = nil
+            pendingExpansion?.cancel()
+            pendingPopup?.cancel()
+            fullTitlePopup?.removeFromSuperview()
+            fullTitlePopup = nil
+
+            let liveX = liveCarouselOffset()
+            if let deferred = deferredCommittedContext, let pending = pendingSpaceCommit {
+                // 系统已切至目标桌面、仅在等上一次弹簧落地：立刻接管新桌面并保留当前视觉偏移，实现无缝连滑。
+                let visualResidual = liveX - pending.targetOffset
+                finalizePendingSpaceCommit(with: deferred)
+                swipeBaseOffset = visualResidual
+            } else {
+                carouselAnimationGen &+= 1
+                isCarouselSpringAnimating = false
+                swipeBaseOffset = liveX
+            }
+
+            prepareAdjacentSpacePages(reveal: true)
+            isFollowingHorizontalSwipe = true
+            applyHorizontalDrag(deltaX: dx)
+
+        case let .changed(rawDX):
+            guard isFollowingHorizontalSwipe else { return }
+            applyHorizontalDrag(deltaX: rawDX * sign)
+
+        case let .ended(rawDX, rawVelocityX):
+            guard isFollowingHorizontalSwipe else { return }
+            let dx = rawDX * sign
+            let velocityX = rawVelocityX * sign
+            applyHorizontalDrag(deltaX: dx)
+            isFollowingHorizontalSwipe = false
+
+            let currentIndex = context.spaces.firstIndex(where: \.isCurrent) ?? 0
+            let hasPrev = currentIndex > 0
+            let hasNext = currentIndex + 1 < context.spaces.count
+            let width = carouselStageWidth
+            let stride = carouselPageStride
+            let dir = HorizontalSwipePhysics.commitDirection(
+                currentOffset: carouselOffset,
+                velocityX: velocityX,
+                containerWidth: width,
+                hasPreviousSpace: hasPrev,
+                hasNextSpace: hasNext
+            )
+
+            if dir != 0, context.spaces.indices.contains(currentIndex + dir) {
+                let targetSpace = context.spaces[currentIndex + dir]
+                let targetOffset = -CGFloat(dir) * stride
+                spacesBarView.setPreviewHighlightedSpaceID(targetSpace.id)
+                refreshBackdropAppearance(forSpaceID: targetSpace.id, animated: true)
+
+                let nextGen = carouselAnimationGen &+ 1
+                pendingSpaceCommit = PendingSpaceCommit(
+                    targetSpaceID: targetSpace.id,
+                    direction: dir,
+                    targetOffset: targetOffset,
+                    generation: nextGen
+                )
+                animateCarouselSpring(from: carouselOffset, to: targetOffset, velocityX: velocityX) { [weak self] in
+                    guard let self else { return }
+                    if let deferred = self.deferredCommittedContext {
+                        self.finalizePendingSpaceCommit(with: deferred)
+                    }
+                }
+
+                // 兜底：若系统实际未提交桌面切换（例如极短边缘轻扫被系统回弹），0.95s 后平滑弹回原桌面。
+                commitRollbackWorkItem?.cancel()
+                let expectedTargetID = targetSpace.id
+                let work = DispatchWorkItem { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.pendingSpaceCommit?.targetSpaceID == expectedTargetID else { return }
+                        self.commitRollbackWorkItem = nil
+                        if SkyLight.currentSpaceIDs().contains(expectedTargetID) {
+                            return
+                        }
+                        self.pendingSpaceCommit = nil
+                        self.deferredCommittedContext = nil
+                        self.spacesBarView.setPreviewHighlightedSpaceID(nil)
+                        let currentID = self.context.spaces.first(where: \.isCurrent)?.id
+                        self.refreshBackdropAppearance(forSpaceID: currentID, animated: true)
+                        self.animateCarouselSpring(from: self.liveCarouselOffset(), to: 0, velocityX: 0) { [weak self] in
+                            self?.hideMountedNeighborPages()
+                        }
+                    }
+                }
+                commitRollbackWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.95, execute: work)
+            } else {
+                pendingSpaceCommit = nil
+                deferredCommittedContext = nil
+                spacesBarView.setPreviewHighlightedSpaceID(nil)
+                let currentID = context.spaces.first(where: \.isCurrent)?.id
+                refreshBackdropAppearance(forSpaceID: currentID, animated: true)
+                animateCarouselSpring(from: carouselOffset, to: 0, velocityX: velocityX) { [weak self] in
+                    self?.hideMountedNeighborPages()
+                }
+            }
+        }
+    }
+
+    private func applyHorizontalDrag(deltaX: Double) {
+        let currentIndex = context.spaces.firstIndex(where: \.isCurrent) ?? 0
+        let hasPrev = currentIndex > 0
+        let hasNext = currentIndex + 1 < context.spaces.count
+        let width = carouselStageWidth
+        let stride = carouselPageStride
+        let offset = HorizontalSwipePhysics.carouselOffset(
+            deltaX: deltaX,
+            baseOffset: swipeBaseOffset,
+            containerWidth: width,
+            hasPreviousSpace: hasPrev,
+            hasNextSpace: hasNext
+        )
+        setCarouselOffsetImmediate(offset)
+
+        // 过半时实时同步顶部多桌面条蓝框预览。
+        if hasNext, offset <= -stride * 0.45 {
+            spacesBarView.setPreviewHighlightedSpaceID(context.spaces[currentIndex + 1].id)
+        } else if hasPrev, offset >= stride * 0.45 {
+            spacesBarView.setPreviewHighlightedSpaceID(context.spaces[currentIndex - 1].id)
+        } else {
+            spacesBarView.setPreviewHighlightedSpaceID(nil)
+        }
+    }
+
+    private func playNonInteractiveSpaceSlide(direction: Int) {
+        guard let layer = carouselTrackView.layer else { return }
+        if !reduceMotion, direction != 0 {
+            let startOffset = CGFloat(direction) * min(carouselStageWidth * 0.14, 220)
+            animateCarouselSpring(from: startOffset, to: 0, velocityX: 0)
+        } else {
+            setCarouselOffsetImmediate(0)
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = Float(0.45)
+            fade.toValue = Float(1)
+            fade.duration = 0.11
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(fade, forKey: "spaceFade")
+        }
+    }
+
     private func apply(context newContext: OverlayContext, animation: Animation) {
+        let previousSpaceID = lastActiveSpaceID
+        let newSpaceID = newContext.spaces.first(where: \.isCurrent)?.id
+        let slideDirection = HorizontalSwipePhysics.slideDirection(
+            fromSpaceID: previousSpaceID,
+            toSpaceID: newSpaceID,
+            in: newContext.spaces
+        )
+        lastActiveSpaceID = newSpaceID
+
         context = newContext
         lastRenderSignature = newContext.showsBrowserTabs ? nil : makeRenderSignature(for: newContext)
+        refreshBackdropAppearance(forSpaceID: newSpaceID, animated: animation == .spaceSwitch)
+
         if showsSpacesBar {
             let topSafe = max(screen.frame.maxY - screen.visibleFrame.maxY, 0)
             spacesBarHeight = spacesBarView.apply(
@@ -615,11 +1283,23 @@ final class OverlayContentView: NSView {
             spacesBarHeight = 0
             spacesBarView.isHidden = true
         }
-        scrollView.frame = CGRect(x: 0, y: spacesBarHeight, width: bounds.width, height: max(bounds.height - spacesBarHeight, 100))
+        let stageFrame = CGRect(x: 0, y: spacesBarHeight, width: bounds.width, height: max(bounds.height - spacesBarHeight, 100))
+        if deckStageView.frame != stageFrame {
+            deckStageView.frame = stageFrame
+        }
+        if carouselTrackView.frame != deckStageView.bounds {
+            carouselTrackView.frame = deckStageView.bounds
+        }
+        if scrollView.frame != carouselTrackView.bounds {
+            scrollView.frame = carouselTrackView.bounds
+        }
 
         model = buildModel()
         let viewport = scrollView.bounds.size
-        canvas.frame = NSRect(x: 0, y: 0, width: viewport.width, height: max(viewport.height, model.contentHeight))
+        let targetCanvasFrame = NSRect(x: 0, y: 0, width: viewport.width, height: max(viewport.height, model.contentHeight))
+        if canvas.frame != targetCanvasFrame {
+            canvas.frame = targetCanvasFrame
+        }
         scrollView.hasVerticalScroller = model.contentHeight > viewport.height
 
         applyPanels(animation: animation)
@@ -628,6 +1308,21 @@ final class OverlayContentView: NSView {
         applyLabels()
         applyTabs(animation: animation)
         reorderSubviews()
+
+        if animation == .spaceSwitch {
+            if slideDirection != 0 {
+                scrollView.contentView.scroll(to: .zero)
+            }
+            hideMountedNeighborPages()
+            playNonInteractiveSpaceSlide(direction: slideDirection)
+            scheduleAdjacentSpacePrewarm(delay: 0.05)
+        } else if animation == .flyIn {
+            cancelPendingCarouselState(resetTransform: true)
+        } else if !canUseSpaceCarousel {
+            cancelPendingCarouselState(resetTransform: true)
+        } else if animation == .transition {
+            scheduleAdjacentSpacePrewarm(delay: 0.08)
+        }
 
         if let pid = expandedPID {
             if (model.deckWindows[pid]?.count ?? 0) > 1 {
@@ -652,7 +1347,9 @@ final class OverlayContentView: NSView {
         )
     }
 
-    private func buildModel() -> Model {
+    private func buildModel(spaceFilter overrideFilter: DeckSpaceFilter? = nil, treatAsCurrentSpace: Bool = false) -> Model {
+        let activeFilter = overrideFilter ?? context.activeSpaceFilter
+        let allowed = effectiveWindowIDs(for: activeFilter)
         let insets = contentInsets
         let viewportSize = scrollView.bounds.size
         let bounds = CGRect(
@@ -662,14 +1359,14 @@ final class OverlayContentView: NSView {
             height: max(viewportSize.height - insets.top - insets.bottom, 100)
         )
         var model: Model
-        if context.mode == .expose, context.showsBrowserTabs {
+        if overrideFilter == nil, context.mode == .expose, context.showsBrowserTabs {
             model = buildBrowserTabs(bounds: bounds)
             model.contentHeight = max(model.contentHeight + insets.top + insets.bottom, viewportSize.height)
             return model
         }
         switch (context.mode, settings.showThumbnails) {
-        case (.deck, true): model = buildDeck(bounds: bounds)
-        case (.deck, false): model = buildTitleList(bounds: bounds, apps: deckApps())
+        case (.deck, true): model = buildDeck(bounds: bounds, filter: activeFilter, allowed: allowed, treatAsCurrentSpace: treatAsCurrentSpace)
+        case (.deck, false): model = buildTitleList(bounds: bounds, apps: deckApps(filter: activeFilter, allowed: allowed, treatAsCurrentSpace: treatAsCurrentSpace), allowed: allowed)
         case (.expose, true): model = buildExpose(bounds: bounds)
         case (.expose, false):
             var top = bounds
@@ -679,14 +1376,14 @@ final class OverlayContentView: NSView {
                 top.origin.y += 48
                 top.size.height -= 48
             }
-            model = buildTitleList(bounds: top, apps: exposeApp.map { [$0] } ?? [])
+            model = buildTitleList(bounds: top, apps: exposeApp.map { [$0] } ?? [], allowed: allowed)
             model.labels += labels
         }
         if model.cards.isEmpty, model.tiles.isEmpty {
             let text: String
             switch context.mode {
             case .deck:
-                let shownSpace: SpaceInfo? = switch context.activeSpaceFilter {
+                let shownSpace: SpaceInfo? = switch activeFilter {
                 case .allSpaces:
                     nil
                 case .currentSpace:
@@ -708,19 +1405,21 @@ final class OverlayContentView: NSView {
         return model
     }
 
-    private func windows(of app: AppInfo) -> [WindowInfo] {
-        let allowed = effectiveWindowIDs
+    private func windows(of app: AppInfo, allowed: Set<CGWindowID>? = nil) -> [WindowInfo] {
+        let filterSet = allowed ?? effectiveWindowIDs
         return app.windowIDs.compactMap { id in
-            allowed.contains(id) ? context.snapshot.windows[id] : nil
+            filterSet.contains(id) ? context.snapshot.windows[id] : nil
         }
     }
 
-    private func deckApps() -> [AppInfo] {
+    private func deckApps(filter: DeckSpaceFilter? = nil, allowed: Set<CGWindowID>? = nil, treatAsCurrentSpace: Bool = false) -> [AppInfo] {
+        let effectiveFilter = filter ?? context.activeSpaceFilter
+        let filterSet = allowed ?? effectiveWindowIDs(for: effectiveFilter)
         let allowsEmptyApps = context.includeAppsWithoutWindows
             && settings.deck.showAppsWithoutWindows
-            && context.activeSpaceFilter.explicitSpaceID == nil
+            && (treatAsCurrentSpace || effectiveFilter.explicitSpaceID == nil)
         return context.snapshot.apps.filter { app in
-            !windows(of: app).isEmpty || (allowsEmptyApps && app.windowIDs.isEmpty)
+            !windows(of: app, allowed: filterSet).isEmpty || (allowsEmptyApps && app.windowIDs.isEmpty)
         }
     }
 
@@ -733,12 +1432,12 @@ final class OverlayContentView: NSView {
         return Dictionary(uniqueKeysWithValues: zip(windows.map(\.id), formatted))
     }
 
-    private func buildDeck(bounds: CGRect) -> Model {
+    private func buildDeck(bounds: CGRect, filter: DeckSpaceFilter, allowed: Set<CGWindowID>, treatAsCurrentSpace: Bool) -> Model {
         var model = Model()
-        let apps = deckApps()
+        let apps = deckApps(filter: filter, allowed: allowed, treatAsCurrentSpace: treatAsCurrentSpace)
         let band = TitleRenderer.bandHeight(for: settings.titleStyle)
         let items = apps.map { app -> DeckItem in
-            let list = windows(of: app)
+            let list = windows(of: app, allowed: allowed)
             return DeckItem(appID: app.pid, windowIDs: list.map(\.id), frontWindowSize: list.first?.frame.size)
         }
         let result = DeckLayout.compute(DeckLayoutInput(
@@ -752,7 +1451,7 @@ final class OverlayContentView: NSView {
         ))
         model.contentHeight = result.needsScrolling ? result.contentSize.height : bounds.height
         for (app, deck) in zip(apps, result.decks) {
-            let list = windows(of: app)
+            let list = windows(of: app, allowed: allowed)
             model.decks[app.pid] = deck
             model.deckWindows[app.pid] = list.map(\.id)
             model.headers.append(HeaderSpec(app: app, frame: deck.headerFrame, windowCount: list.count, alignment: .center))
@@ -964,10 +1663,10 @@ final class OverlayContentView: NSView {
         return model
     }
 
-    private func buildTitleList(bounds: CGRect, apps: [AppInfo]) -> Model {
+    private func buildTitleList(bounds: CGRect, apps: [AppInfo], allowed: Set<CGWindowID>) -> Model {
         var model = Model()
         let groups = apps.compactMap { app -> TitleListGroup? in
-            let ids = windows(of: app).map(\.id)
+            let ids = windows(of: app, allowed: allowed).map(\.id)
             return ids.isEmpty ? nil : TitleListGroup(appID: app.pid, windowIDs: ids)
         }
         let rowHeight = max(TitleRenderer.bandHeight(for: settings.titleStyle) + 6, 36)
@@ -975,7 +1674,7 @@ final class OverlayContentView: NSView {
         model.contentHeight = result.needsScrolling ? result.contentSize.height : bounds.height
         for group in result.groups {
             guard let app = context.snapshot.app(pid: group.appID) else { continue }
-            let list = windows(of: app)
+            let list = windows(of: app, allowed: allowed)
             let titles = formattedTitles(list, app: app)
             model.panels.append((app.pid, group.frame))
             model.headers.append(HeaderSpec(app: app, frame: group.headerFrame.insetBy(dx: 14, dy: 0), windowCount: list.count, alignment: .left))
@@ -1093,7 +1792,12 @@ final class OverlayContentView: NSView {
                 card.isExpanded = expandedPID == spec.app.pid
                 card.update(window: spec.window, app: spec.app, title: spec.title, style: spec.style, settings: settings)
                 if spec.style != .row {
-                    card.setThumbnail(thumbnails.cached(spec.window.id), animated: false)
+                    // 保留复用池中卡片已有的缩略图，仅在缓存里有新图或卡片尚无图时写入，避免偶发缓存未命中把缩略图刷白。
+                    if let cached = thumbnails.cached(spec.window.id) {
+                        card.setThumbnail(cached, animated: false)
+                    } else if !card.hasThumbnail {
+                        card.setThumbnail(nil, animated: false)
+                    }
                 }
             } else {
                 card = CardView(window: spec.window, app: spec.app, title: spec.title, style: spec.style, settings: settings)
@@ -1122,17 +1826,20 @@ final class OverlayContentView: NSView {
                 }
                 card.layoutSubtreeIfNeeded()
                 moves.append((card, spec.frame, targetAlpha))
-            case .transition, .spaceSwitch:
+            case .transition:
                 card.frame = spec.frame
                 card.alphaValue = 0
-                card.layoutSubtreeIfNeeded()
+                if card.needsLayout { card.layoutSubtreeIfNeeded() }
                 if targetAlpha > 0 {
                     moves.append((card, spec.frame, targetAlpha))
                 }
-            case .none:
-                card.frame = spec.frame
+            case .spaceSwitch, .none:
+                // 切桌面时整块画布由单个 GPU 图层 `deckStageView.layer` 做丝滑平移动画，卡片直接就位避免逐卡动画开销。
+                if card.frame != spec.frame {
+                    card.frame = spec.frame
+                }
                 card.alphaValue = targetAlpha
-                card.layoutSubtreeIfNeeded()
+                if card.needsLayout { card.layoutSubtreeIfNeeded() }
             }
         }
 
@@ -1146,13 +1853,6 @@ final class OverlayContentView: NSView {
         if animation == .spaceSwitch || animation == .none {
             for (_, card) in removed {
                 recycleCard(card)
-            }
-            guard !moves.isEmpty else { return }
-            animate(animation) {
-                for (card, frame, alpha) in moves {
-                    if card.frame != frame { card.animator().frame = frame }
-                    if abs(card.alphaValue - alpha) > 0.001 { card.animator().alphaValue = alpha }
-                }
             }
             return
         }
@@ -1213,9 +1913,11 @@ final class OverlayContentView: NSView {
                 header.frame = spec.frame
                 headers[pid] = header
                 canvas.addSubview(header)
-                if animation != .none {
+                if animation != .none && animation != .spaceSwitch {
                     header.alphaValue = 0
                     headerFades.append(header)
+                } else {
+                    header.alphaValue = 1
                 }
             }
         }

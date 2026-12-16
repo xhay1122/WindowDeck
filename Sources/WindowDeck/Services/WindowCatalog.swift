@@ -55,10 +55,13 @@ final class WindowCatalog {
     private var spaceRefreshWorkItem: DispatchWorkItem?
     private var otherSpaceScanWorkItem: DispatchWorkItem?
     private var spaceTransitionUntil: Date = .distantPast
+    private(set) var isHorizontalSwipeActive = false
+    private var lastKnownCurrentSpaceIDs: Set<UInt64> = []
+    private var lastDeliveredSpaceIDs: Set<UInt64> = []
     private var isStarted = false
 
-    /// 正在经历系统桌面切换动画及短暂稳定期（供悬浮球与缩略图预热避开切换峰值）。
-    var isInSpaceTransition: Bool { Date() < spaceTransitionUntil }
+    /// 正在经历系统桌面切换手势或短暂稳定期（供悬浮球、缩略图预热与标签页脚本避开切换峰值）。
+    var isInSpaceTransition: Bool { isHorizontalSwipeActive || Date() < spaceTransitionUntil }
 
     private let settingsStore: SettingsStore
     private let capabilities: CapabilityRegistry
@@ -129,6 +132,10 @@ final class WindowCatalog {
         }
         distributedTokens.append(unlockToken)
 
+        if capabilities.spaces {
+            lastKnownCurrentSpaceIDs = SkyLight.currentSpaceIDs()
+            lastDeliveredSpaceIDs = lastKnownCurrentSpaceIDs
+        }
         if let front = NSWorkspace.shared.frontmostApplication {
             frontmostPID = front.processIdentifier
         }
@@ -149,6 +156,10 @@ final class WindowCatalog {
         spaceRefreshWorkItem = nil
         otherSpaceScanWorkItem?.cancel()
         otherSpaceScanWorkItem = nil
+        isHorizontalSwipeActive = false
+        spaceTransitionUntil = .distantPast
+        lastKnownCurrentSpaceIDs.removeAll()
+        lastDeliveredSpaceIDs.removeAll()
         for token in notificationTokens {
             NSWorkspace.shared.notificationCenter.removeObserver(token)
         }
@@ -182,16 +193,51 @@ final class WindowCatalog {
         scheduleOtherSpaceScan()
     }
 
+    /// 触控板 3/4 指水平滑动开始或结束：在滑动一开始就暂停后台 AX/扫描工作，避免抢占 WindowServer。
+    func noteHorizontalSwipe(active: Bool) {
+        isHorizontalSwipeActive = active
+        if active {
+            extendSpaceTransition(by: 0.65)
+            spaceRefreshWorkItem?.cancel()
+            spaceRefreshWorkItem = nil
+            otherSpaceScanWorkItem?.cancel()
+            otherSpaceScanWorkItem = nil
+        } else {
+            extendSpaceTransition(by: 0.35)
+        }
+    }
+
+    private func extendSpaceTransition(by seconds: TimeInterval) {
+        let deadline = Date().addingTimeInterval(seconds)
+        if deadline > spaceTransitionUntil {
+            spaceTransitionUntil = deadline
+        }
+    }
+
     /// 切换桌面时 SkyLight.currentSpaceIDs() 已立即更新，目录中也保留了其他桌面窗口：
-    /// 先以 45ms 短窗口合并紧随其后的激活/焦点通知，一次性快速通知 UI；
-    /// 耗时的 AX 补刷与远程扫描则安静延后到切换动画结束后再做，且无变化时不触发重绘。
+    /// 先以 35ms 短窗口合并紧随其后的激活/焦点通知，一次性快速通知 UI；
+    /// 耗时的 AX 补刷与远程扫描则安静延后到连续滑动完全结束（0.85s 无新切换）后再做，且仅 Space 标志翻转时不重绘。
     private func handleActiveSpaceDidChange() {
-        spaceTransitionUntil = Date().addingTimeInterval(0.42)
+        let current = capabilities.spaces ? SkyLight.currentSpaceIDs() : []
+        // 若 didActivate 抢先一步检测到了本次切桌面并已安排或刚派发相同 Space，仅顺延后台补刷，避免双次重绘。
+        let alreadyScheduledSameSpace = !current.isEmpty
+            && current == lastKnownCurrentSpaceIDs
+            && (changeWorkItem != nil || current == lastDeliveredSpaceIDs)
+        beginSpaceTransition(newSpaceIDs: current, triggerNotification: !alreadyScheduledSameSpace)
+    }
+
+    private func beginSpaceTransition(newSpaceIDs: Set<UInt64>, triggerNotification: Bool) {
+        if !newSpaceIDs.isEmpty {
+            lastKnownCurrentSpaceIDs = newSpaceIDs
+        }
+        extendSpaceTransition(by: 0.50)
         spaceRefreshWorkItem?.cancel()
         otherSpaceScanWorkItem?.cancel()
         otherSpaceScanWorkItem = nil
 
-        scheduleChange(delay: 0.045, reason: .spaceSwitch, resetPending: true)
+        if triggerNotification {
+            scheduleChange(delay: 0.035, reason: .spaceSwitch, resetPending: true)
+        }
 
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
@@ -201,19 +247,33 @@ final class WindowCatalog {
             }
         }
         spaceRefreshWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85, execute: work)
     }
 
     private func refreshAfterSpaceSwitch() {
-        reconcileStaleRecords()
+        // 连续来回滑动尚未停稳时继续延后，绝不在滑动中途拉起全量 AX / CGWindowList 扫描。
+        if isInSpaceTransition {
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.isStarted else { return }
+                    self.spaceRefreshWorkItem = nil
+                    self.refreshAfterSpaceSwitch()
+                }
+            }
+            spaceRefreshWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: work)
+            return
+        }
+        let windowList = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        reconcileStaleRecords(prefetchedList: windowList)
         // 仅刷新拥有实际窗口（或此前有窗口 / 当前前台）的应用，跳过近百个无窗口的常驻后台进程。
         var relevantPIDs = Set<pid_t>()
         if let frontmostPID { relevantPIDs.insert(frontmostPID) }
         for (pid, record) in records where !record.windows.isEmpty {
             relevantPIDs.insert(pid)
         }
-        if let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
-            for info in list {
+        if let windowList {
+            for info in windowList {
                 guard (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
                       let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else { continue }
                 relevantPIDs.insert(pid)
@@ -222,11 +282,11 @@ final class WindowCatalog {
         for pid in relevantPIDs {
             records[pid]?.tracker.scheduleRefresh(after: 0.02)
         }
-        scheduleOtherSpaceScan(delay: 1.2)
+        scheduleOtherSpaceScan(delay: 1.4)
     }
 
     /// 清理已退出进程与 WindowServer 中已不存在的幽灵窗口（例如漏掉退出通知的脚本进程或已关闭的无响应窗口）。
-    func reconcileStaleRecords() {
+    func reconcileStaleRecords(prefetchedList: [[String: Any]]? = nil) {
         guard isStarted else { return }
         var changed = false
         let deadPIDs = records.keys.filter { !Self.isProcessAlive($0) }
@@ -241,7 +301,7 @@ final class WindowCatalog {
 
         let hasWindows = records.values.contains { !$0.windows.isEmpty } || !readOnlyOtherSpace.isEmpty
         guard hasWindows,
-              let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+              let list = prefetchedList ?? (CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) else {
             if changed { scheduleChange() }
             return
         }
@@ -390,6 +450,17 @@ final class WindowCatalog {
     private func didActivate(_ app: NSRunningApplication) {
         let pid = app.processIdentifier
         guard pid > 0, pid != selfPID else { return }
+        // macOS 切换桌面时常先发 didActivateApplicationNotification 再发 activeSpaceDidChangeNotification；
+        // 先用极轻量的 SkyLight 查询（~0.17ms）抢先识别桌面变化，避免误以 .regular 触发重型重排或立即预热截图。
+        var detectedSpaceSwitch = false
+        if capabilities.spaces {
+            let current = SkyLight.currentSpaceIDs()
+            if !current.isEmpty, current != lastKnownCurrentSpaceIDs {
+                detectedSpaceSwitch = true
+                beginSpaceTransition(newSpaceIDs: current, triggerNotification: true)
+            }
+        }
+
         frontmostPID = pid
         if records[pid] == nil { track(app) }
         records[pid]?.lastActivatedAt = Date()
@@ -398,7 +469,34 @@ final class WindowCatalog {
         if records[pid]?.windows.isEmpty == true {
             records[pid]?.tracker.scheduleRefresh(after: 0.05)
         }
-        scheduleChange()
+        if detectedSpaceSwitch {
+            return
+        }
+        if isInSpaceTransition {
+            scheduleChange(delay: 0.035, reason: .spaceSwitch)
+        } else {
+            scheduleChange()
+        }
+    }
+
+    /// 比较窗口集合是否有实质变化。当启用 SkyLight 空间查询时，快照会用 SkyLight 覆写 `isOnCurrentSpace` / `spaceIDs`，
+    /// 因此忽略 AppTracker 切桌面后仅翻转 `isOnCurrentSpace` 的假变化，杜绝切完 0.85s 后的二次风暴。
+    private func windowsMateriallyChanged(old: [CGWindowID: WindowInfo], new: [CGWindowID: WindowInfo]) -> Bool {
+        guard capabilities.spaces else { return old != new }
+        guard old.count == new.count else { return true }
+        for (id, wNew) in new {
+            guard let wOld = old[id] else { return true }
+            if wOld.pid != wNew.pid
+                || wOld.title != wNew.title
+                || wOld.frame != wNew.frame
+                || wOld.isMinimized != wNew.isMinimized
+                || wOld.isFullscreen != wNew.isFullscreen
+                || wOld.capabilities != wNew.capabilities
+                || wOld.lastFocusedAt != wNew.lastFocusedAt {
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: 事件合并
@@ -425,8 +523,8 @@ final class WindowCatalog {
             for window in titleChanged {
                 onWindowTitleChanged?(window, record.bundleID)
             }
-            if dict != oldWindows || !titleChanged.isEmpty {
-                scheduleChange()
+            if windowsMateriallyChanged(old: oldWindows, new: dict) || !titleChanged.isEmpty {
+                scheduleChange(delay: isInSpaceTransition ? 0.045 : 0.016, reason: isInSpaceTransition ? .spaceSwitch : .regular)
             }
 
         case let .focused(pid, windowID):
@@ -439,7 +537,7 @@ final class WindowCatalog {
                     onWindowLostFocus?(info)
                 }
             }
-            scheduleChange()
+            scheduleChange(delay: isInSpaceTransition ? 0.045 : 0.016, reason: isInSpaceTransition ? .spaceSwitch : .regular)
 
         case let .unresponsive(pid, value):
             if value, !Self.isProcessAlive(pid) {
@@ -457,7 +555,7 @@ final class WindowCatalog {
         }
     }
 
-    /// 常规 16ms 合并一次通知；切桌面时用 45ms 短合并窗口吸收紧随其后的激活/焦点变化，保证响应迅速且只重绘一次。
+    /// 常规 16ms 合并一次通知；切桌面时用 35ms 短合并窗口吸收紧随其后的激活/焦点变化，保证响应迅速且只重绘一次。
     private func scheduleChange(delay: TimeInterval = 0.016, reason: ChangeReason = .regular, resetPending: Bool = false) {
         if reason == .spaceSwitch {
             pendingChangeReason = .spaceSwitch
@@ -473,6 +571,7 @@ final class WindowCatalog {
                 let firedReason = self.pendingChangeReason
                 self.pendingChangeReason = .regular
                 self.changeWorkItem = nil
+                self.lastDeliveredSpaceIDs = self.lastKnownCurrentSpaceIDs
                 self.onChange?(firedReason)
             }
         }
@@ -593,6 +692,9 @@ final class WindowCatalog {
 
         let keepOtherSpacesInSnapshot = needsOtherSpaceTracking
         if includeSpaces {
+            let needsHiddenOrMinimizedSpaces = records.values.contains {
+                ($0.isHidden && s.showHiddenApps) || $0.windows.values.contains(where: \.isMinimized)
+            }
             // 读取所有显示器的桌面（Space）结构，并一次性按 Space 反查窗口归属与 z-order。
             managedDisplays = capabilities.spaces ? SkyLight.managedDisplaySpaces() : []
             for display in managedDisplays {
@@ -613,10 +715,12 @@ final class WindowCatalog {
                             windowToSpaces[wid, default: []].append(space.id)
                         }
                     }
-                    // 同时读取 0x7 以覆盖最小化与隐藏应用窗口的桌面归属，但不放入 rawWindowsBySpace 避免把不可见窗口画进壁纸缩略图。
-                    for wid in SkyLight.windowIDs(inSpace: space.id, includeMinimized: true) {
-                        if windowToSpaces[wid]?.contains(space.id) != true {
-                            windowToSpaces[wid, default: []].append(space.id)
+                    // 仅当存在隐藏应用或最小化窗口时补充查询 0x7，减少无谓的 WindowServer IPC。
+                    if needsHiddenOrMinimizedSpaces {
+                        for wid in SkyLight.windowIDs(inSpace: space.id, includeMinimized: true) {
+                            if windowToSpaces[wid]?.contains(space.id) != true {
+                                windowToSpaces[wid, default: []].append(space.id)
+                            }
                         }
                     }
                 }
@@ -627,6 +731,9 @@ final class WindowCatalog {
                 currentSpaceIDs = SkyLight.currentSpaceIDs()
                 currentSpaceWindowIDs = SkyLight.windowIDs(inSpaces: currentSpaceIDs, includeMinimized: true)
             }
+        }
+        if !currentSpaceIDs.isEmpty {
+            lastKnownCurrentSpaceIDs = currentSpaceIDs
         }
 
         let farAway = Int.max / 2

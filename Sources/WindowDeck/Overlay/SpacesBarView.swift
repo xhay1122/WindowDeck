@@ -29,7 +29,12 @@ final class SpaceThumbnailItemView: NSView {
     private var isFilterHovered = false { didSet { if isFilterHovered != oldValue { updateAppearanceState() } } }
     private var isExplicitlyFiltered = false
     private var isShowingThisSpace = false
+    private var previewCurrentOverride: Bool?
     private var canToggleFilter = true
+
+    private var visuallyCurrent: Bool {
+        previewCurrentOverride ?? space.isCurrent
+    }
     private var currentTitleText = ""
     private var layoutSpec = SpaceItemFrame(index: 0, itemFrame: .zero, thumbnailFrame: .zero, labelFrame: .zero)
     private var screenAXFrame: CGRect = .zero
@@ -162,6 +167,7 @@ final class SpaceThumbnailItemView: NSView {
         self.currentTitleText = title
         self.isExplicitlyFiltered = isExplicitlyFiltered
         self.isShowingThisSpace = isShowingThisSpace
+        self.previewCurrentOverride = nil
         self.canToggleFilter = canToggleFilter
         self.screenAXFrame = screenAXFrame
         self.renderedWindows = windows
@@ -191,7 +197,8 @@ final class SpaceThumbnailItemView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         thumbContainer.frame = thumbLocal
-        let clipInset: CGFloat = space.isCurrent ? 2 : 0.5
+        thumbContainer.layer?.shadowPath = CGPath(roundedRect: thumbContainer.bounds, cornerWidth: 6, cornerHeight: 6, transform: nil)
+        let clipInset: CGFloat = visuallyCurrent ? 2 : 0.5
         clipLayer.frame = thumbContainer.bounds.insetBy(dx: clipInset, dy: clipInset)
         clipLayer.cornerRadius = max(3, 6 - clipInset)
         fallbackGradient.frame = clipLayer.bounds
@@ -241,9 +248,26 @@ final class SpaceThumbnailItemView: NSView {
 
         titleLabel.frame = labelLocal
         titleLabel.stringValue = title
-        titleLabel.font = .systemFont(ofSize: 13, weight: (space.isCurrent || isExplicitlyFiltered) ? .semibold : .medium)
+        titleLabel.font = .systemFont(ofSize: 13, weight: (visuallyCurrent || isExplicitlyFiltered) ? .semibold : .medium)
         toolTip = displayIndex < 9 ? "\(title)  (\(displayIndex + 1))" : title
 
+        updateAppearanceState()
+    }
+
+    /// 水平轮播滑动预览期间临时切换顶部蓝框高亮，仅触碰边框、裁切缩进与字重（零重建）。
+    func setPreviewCurrentOverride(_ overrideValue: Bool?) {
+        guard previewCurrentOverride != overrideValue else { return }
+        previewCurrentOverride = overrideValue
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let clipInset: CGFloat = visuallyCurrent ? 2 : 0.5
+        clipLayer.frame = thumbContainer.bounds.insetBy(dx: clipInset, dy: clipInset)
+        clipLayer.cornerRadius = max(3, 6 - clipInset)
+        fallbackGradient.frame = clipLayer.bounds
+        wallpaperLayer.frame = clipLayer.bounds
+        windowsLayer.frame = clipLayer.bounds
+        CATransaction.commit()
+        titleLabel.font = .systemFont(ofSize: 13, weight: (visuallyCurrent || isExplicitlyFiltered) ? .semibold : .medium)
         updateAppearanceState()
     }
 
@@ -436,7 +460,7 @@ final class SpaceThumbnailItemView: NSView {
         ]
 
         // 蓝色高亮边框标示当前系统活跃桌面；显式筛选其他桌面时显示协调的强调边框与右上角筛选徽章。
-        if space.isCurrent {
+        if visuallyCurrent {
             thumbContainer.layer?.borderWidth = 3
             thumbContainer.layer?.borderColor = resolvedCGColor(.controlAccentColor)
         } else if isExplicitlyFiltered {
@@ -745,6 +769,7 @@ final class SpacesBarView: NSView {
 
     private var itemViews: [UInt64: SpaceThumbnailItemView] = [:]
     private var orderedIDs: [UInt64] = []
+    private var previewHighlightedSpaceID: UInt64?
     private(set) var barHeight: CGFloat = 0
 
     override init(frame: NSRect) {
@@ -851,6 +876,7 @@ final class SpacesBarView: NSView {
         let hiddenPIDs = Set(snapshot.apps.filter(\.isHidden).map(\.pid))
 
         // 复用已有的桌面项视图，避免后台目录更新时打断悬停状态。
+        previewHighlightedSpaceID = nil
         var nextViews: [UInt64: SpaceThumbnailItemView] = [:]
         orderedIDs = spaces.map(\.id)
         for (idx, space) in spaces.enumerated() {
@@ -935,6 +961,22 @@ final class SpacesBarView: NSView {
         }
 
         return barHeight
+    }
+
+    /// 水平滑动轮播预览目标桌面时，即时切换顶部蓝框高亮；传 nil 恢复系统当前桌面高亮。
+    func setPreviewHighlightedSpaceID(_ spaceID: UInt64?) {
+        guard previewHighlightedSpaceID != spaceID else { return }
+        previewHighlightedSpaceID = spaceID
+        for (id, view) in itemViews {
+            if let spaceID {
+                view.setPreviewCurrentOverride(id == spaceID)
+            } else {
+                view.setPreviewCurrentOverride(nil)
+            }
+        }
+        if let spaceID, let view = itemViews[spaceID], scrollView.hasHorizontalScroller {
+            scrollView.contentView.scrollToVisible(view.frame.insetBy(dx: -32, dy: 0))
+        }
     }
 
     func updateThumbnail(_ windowID: CGWindowID, image: CGImage) {

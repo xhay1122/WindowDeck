@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingWindow: OnboardingWindowController?
     private var servicesStarted = false
     private var permissionTimer: Timer?
+    private var pendingLostFocusWorkItem: DispatchWorkItem?
     private(set) var gesturePaused = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -110,28 +111,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         catalog.onChange = { [weak self] reason in
             guard let self else { return }
+            if reason == .spaceSwitch {
+                self.pendingLostFocusWorkItem?.cancel()
+                self.pendingLostFocusWorkItem = nil
+                self.thumbnails.deferCaptures(for: 0.42)
+            }
             self.overlay.catalogDidChange(reason: reason)
             // 覆盖层打开期间悬浮球位于全屏覆盖层下方不可见，跳过中途刷新并在覆盖层收起时同步。
             if !self.overlay.isVisible {
-                self.floatingWheel.catalogDidChange()
+                self.floatingWheel.catalogDidChange(reason: reason)
             }
         }
         catalog.onWindowLostFocus = { [weak self] window in
-            guard let self, self.settingsStore.settings.showThumbnails else { return }
+            guard let self, self.settingsStore.settings.showThumbnails, !self.overlay.isVisible else { return }
             let bundleID = NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier
-            if self.catalog.isInSpaceTransition {
-                // 切桌面动画期间延后 GPU 截图预热，避免与系统横向滑动抢占 WindowServer 合成。
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
-                    MainActor.assumeIsolated {
-                        guard let self, self.settingsStore.settings.showThumbnails else { return }
-                        self.thumbnails.prewarm(window)
-                        self.tabPreviews.noteBrowserWindowLostFocus(window, bundleID: bundleID)
-                    }
+            // 统一防抖：切桌面期间延迟 1.5s，普通切应用延迟 0.30s（若 0.30s 内紧跟着收到切桌面通知会自动取消），
+            // 彻底杜绝切桌面瞬间发 GPU 截图与 Chrome AppleEvents。
+            self.pendingLostFocusWorkItem?.cancel()
+            let delay: TimeInterval = self.catalog.isInSpaceTransition ? 1.5 : 0.30
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self,
+                          self.settingsStore.settings.showThumbnails,
+                          !self.overlay.isVisible,
+                          !self.catalog.isInSpaceTransition,
+                          !self.thumbnails.isCaptureDeferred else { return }
+                    self.pendingLostFocusWorkItem = nil
+                    self.thumbnails.prewarm(window)
+                    self.tabPreviews.noteBrowserWindowLostFocus(window, bundleID: bundleID)
                 }
-                return
             }
-            self.thumbnails.prewarm(window)
-            self.tabPreviews.noteBrowserWindowLostFocus(window, bundleID: bundleID)
+            self.pendingLostFocusWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         }
         catalog.onWindowTitleChanged = { [weak self] window, bundleID in
             self?.tabPreviews.noteBrowserWindowTitleChanged(window, bundleID: bundleID)
@@ -145,6 +156,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         gesture.onSwipe = { [weak self] direction in
             guard let self, !self.gesturePaused else { return }
             self.overlay.trigger(direction == .up ? .deck : .expose, source: .gesture)
+        }
+        gesture.onHorizontalSwipe = { [weak self] event in
+            guard let self else { return }
+            switch event {
+            case .began:
+                self.pendingLostFocusWorkItem?.cancel()
+                self.pendingLostFocusWorkItem = nil
+                self.catalog.noteHorizontalSwipe(active: true)
+                self.thumbnails.setSwipePaused(true)
+                self.floatingWheel.noteHorizontalSwipe(active: true)
+            case .changed:
+                break
+            case .ended:
+                self.catalog.noteHorizontalSwipe(active: false)
+                self.thumbnails.setSwipePaused(false)
+                self.floatingWheel.noteHorizontalSwipe(active: false)
+            }
+            self.overlay.handleHorizontalSwipe(event)
         }
         gesture.configure(settings.gesture)
         floatingWheel.start()

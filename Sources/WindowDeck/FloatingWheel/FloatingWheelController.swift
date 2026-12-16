@@ -87,6 +87,9 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
 
     private var circularIconCache: [String: NSImage] = [:]
     private var lastAppliedStructuralConfig: StructuralConfig?
+    private var spaceSettleWorkItem: DispatchWorkItem?
+    private var isHorizontalSwipeActive = false
+    private var deferredRefreshAfterSwipe = false
 
     private static let smoothCurve = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
 
@@ -134,13 +137,61 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         refreshAllOrbs(animated: true)
     }
 
-    func catalogDidChange() {
+    func noteHorizontalSwipe(active: Bool) {
+        isHorizontalSwipeActive = active
         guard wheelSettings.enabled else { return }
+        if active {
+            spaceSettleWorkItem?.cancel()
+            spaceSettleWorkItem = nil
+            if isPopoverVisible { hidePopover(animated: false) }
+            if isBadgeVisible { hideBadge(animated: false) }
+        } else if deferredRefreshAfterSwipe {
+            deferredRefreshAfterSwipe = false
+            scheduleSpaceSettledRefresh(delay: 0.14)
+        }
+    }
+
+    func catalogDidChange(reason: WindowCatalog.ChangeReason = .regular) {
+        guard wheelSettings.enabled else { return }
+        if isHorizontalSwipeActive {
+            deferredRefreshAfterSwipe = true
+            spaceSettleWorkItem?.cancel()
+            spaceSettleWorkItem = nil
+            return
+        }
+        if reason == .spaceSwitch {
+            scheduleSpaceSettledRefresh(delay: 0.14)
+            return
+        }
+        // 切桌面收尾动画还未落地时，并入同一次收尾刷新，避免中途提前触发面板 setFrame 重排。
+        if spaceSettleWorkItem != nil {
+            return
+        }
         refreshAllOrbs(animated: true)
+    }
+
+    private func scheduleSpaceSettledRefresh(delay: TimeInterval) {
+        spaceSettleWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.wheelSettings.enabled else { return }
+                self.spaceSettleWorkItem = nil
+                guard !self.isHorizontalSwipeActive else {
+                    self.deferredRefreshAfterSwipe = true
+                    return
+                }
+                self.refreshAllOrbs(animated: true)
+            }
+        }
+        spaceSettleWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     func syncAfterOverlayDismiss() {
         guard wheelSettings.enabled else { return }
+        spaceSettleWorkItem?.cancel()
+        spaceSettleWorkItem = nil
+        deferredRefreshAfterSwipe = false
         refreshAllOrbs(animated: false)
     }
 
@@ -188,6 +239,9 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         pendingSwitchOrb = nil
         badgeHideWorkItem?.cancel()
         badgeHideWorkItem = nil
+        spaceSettleWorkItem?.cancel()
+        spaceSettleWorkItem = nil
+        deferredRefreshAfterSwipe = false
 
         hidePopover(animated: false)
         hideBadge(animated: false)

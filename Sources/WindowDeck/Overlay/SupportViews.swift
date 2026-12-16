@@ -104,6 +104,7 @@ final class AppHeaderView: NSView {
     init(app: AppInfo, windowCount: Int, alignment: NSTextAlignment) {
         self.pid = app.pid
         super.init(frame: .zero)
+        wantsLayer = true
         self.alignment = alignment
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.image = AppIconCache.shared.icon(for: app.pid)

@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CoreImage
 import Foundation
 import ImageIO
 import WindowDeckCore
@@ -14,11 +15,13 @@ final class WallpaperService {
         let url: URL
         let mtime: Date?
         let image: CGImage?
+        let blurred: CGImage?
         let checkedAt: Date
     }
 
     private struct SpaceEntry {
         let image: CGImage?
+        let blurred: CGImage?
         let capturedAt: Date
     }
 
@@ -28,10 +31,12 @@ final class WallpaperService {
     private var fileCache: [CGDirectDisplayID: FileEntry] = [:]
     private var spaceCache: [UInt64: SpaceEntry] = [:]
     private var activeSpaceFileCache: [UInt64: CGImage] = [:]
+    private var activeSpaceBlurredCache: [UInt64: CGImage] = [:]
     private var inflightFiles: Set<CGDirectDisplayID> = []
     private var inflightSpaces: Set<UInt64> = []
     private var discoveringWallpapers = false
     private let loaderQueue = DispatchQueue(label: "com.windowdeck.wallpaper", qos: .utility)
+    private nonisolated static let blurContext = CIContext(options: [.cacheIntermediates: false])
 
     /// 桌面壁纸缓存有效期（壁纸变更频率极低）。
     private let captureTTL: TimeInterval = 60
@@ -53,9 +58,26 @@ final class WallpaperService {
         return nil
     }
 
-    /// 直接注入指定桌面的壁纸图像（离屏预览使用）。
+    /// 读取预模糊壁纸（供牌堆全屏底衬替代实时 5K 跨窗高斯模糊，切桌面时零 WindowServer 模糊负载）。
+    func cachedBlurredWallpaper(for spaceID: UInt64?, screen: NSScreen, spaces: [SpaceInfo]) -> CGImage? {
+        if let spaceID {
+            if let img = spaceCache[spaceID]?.blurred { return img }
+            if let img = activeSpaceBlurredCache[spaceID] { return img }
+        }
+        if let did = screen.displayID, let img = fileCache[did]?.blurred {
+            return img
+        }
+        // 全屏桌面无独立壁纸窗口时，复用同显示器任意普通桌面的预模糊壁纸。
+        for space in spaces where space.kind == .desktop {
+            if let img = spaceCache[space.id]?.blurred { return img }
+            if let img = activeSpaceBlurredCache[space.id] { return img }
+        }
+        return nil
+    }
+
+    /// 直接注入指定桌面的壁纸图像（离屏预览使用，同时生成预模糊底衬以真实预览牌堆背景）。
     func inject(_ image: CGImage, forSpace spaceID: UInt64) {
-        spaceCache[spaceID] = SpaceEntry(image: image, capturedAt: .distantFuture)
+        spaceCache[spaceID] = SpaceEntry(image: image, blurred: Self.makeBlurredBackdrop(from: image), capturedAt: .distantFuture)
     }
 
     /// 刷新当前所有显示器的壁纸文件缓存，并按需在后台截取各桌面壁纸窗口。
@@ -71,6 +93,7 @@ final class WallpaperService {
         spaceCache.removeAll()
         fileCache.removeAll()
         activeSpaceFileCache.removeAll()
+        activeSpaceBlurredCache.removeAll()
     }
 
     // MARK: 文件壁纸（无需屏幕录制权限）
@@ -84,6 +107,9 @@ final class WallpaperService {
         if let existing = fileCache[did], now.timeIntervalSince(existing.checkedAt) < fileCheckTTL {
             if let image = existing.image, let activeSpaceID {
                 activeSpaceFileCache[activeSpaceID] = image
+                if let blurred = existing.blurred {
+                    activeSpaceBlurredCache[activeSpaceID] = blurred
+                }
             }
             return
         }
@@ -92,9 +118,12 @@ final class WallpaperService {
         let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
 
         if let existing = fileCache[did], existing.url == url, existing.mtime == mtime {
-            fileCache[did] = FileEntry(url: url, mtime: mtime, image: existing.image, checkedAt: now)
+            fileCache[did] = FileEntry(url: url, mtime: mtime, image: existing.image, blurred: existing.blurred, checkedAt: now)
             if let image = existing.image, let activeSpaceID {
                 activeSpaceFileCache[activeSpaceID] = image
+                if let blurred = existing.blurred {
+                    activeSpaceBlurredCache[activeSpaceID] = blurred
+                }
             }
             return
         }
@@ -103,14 +132,18 @@ final class WallpaperService {
         let maxPixel = maxThumbnailPixel
         loaderQueue.async { [weak self] in
             let loaded = Self.loadDownsampledImage(at: url, maxPixel: maxPixel)
+            let blurred = loaded.flatMap { Self.makeBlurredBackdrop(from: $0) }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.inflightFiles.remove(did)
-                    self.fileCache[did] = FileEntry(url: url, mtime: mtime, image: loaded, checkedAt: Date())
+                    self.fileCache[did] = FileEntry(url: url, mtime: mtime, image: loaded, blurred: blurred, checkedAt: Date())
                     guard let loaded else { return }
                     if let activeSpaceID {
                         self.activeSpaceFileCache[activeSpaceID] = loaded
+                        if let blurred {
+                            self.activeSpaceBlurredCache[activeSpaceID] = blurred
+                        }
                     }
                     self.onUpdate?()
                 }
@@ -142,10 +175,22 @@ final class WallpaperService {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
+    private nonisolated static func makeBlurredBackdrop(from image: CGImage) -> CGImage? {
+        let ciImage = CIImage(cgImage: image)
+        let extent = ciImage.extent
+        guard extent.width > 1, extent.height > 1 else { return nil }
+        let radius = max(14.0, min(extent.width, extent.height) * 0.065)
+        let blurred = ciImage
+            .clampedToExtent()
+            .applyingGaussianBlur(sigma: radius)
+            .cropped(to: extent)
+        return blurContext.createCGImage(blurred, from: extent)
+    }
+
     // MARK: 每桌面壁纸窗口截图（区分不同桌面壁纸 / 动态壁纸）
 
     private func refreshWallpaperWindows(for spaces: [SpaceInfo], thumbnails: ThumbnailService) {
-        guard !discoveringWallpapers else { return }
+        guard !discoveringWallpapers, !thumbnails.isCaptureDeferred else { return }
         let now = Date()
         let staleDesktopSpaceIDs = spaces.compactMap { space -> UInt64? in
             guard space.kind == .desktop, !inflightSpaces.contains(space.id) else { return nil }
@@ -168,21 +213,36 @@ final class WallpaperService {
                     let checkedAt = Date()
                     for spaceID in staleDesktopSpaceIDs where wallpaperWindowBySpace[spaceID] == nil {
                         if self.spaceCache[spaceID]?.image == nil {
-                            self.spaceCache[spaceID] = SpaceEntry(image: nil, capturedAt: checkedAt)
+                            self.spaceCache[spaceID] = SpaceEntry(image: nil, blurred: nil, capturedAt: checkedAt)
                         }
                     }
-                    for (spaceID, windowID) in wallpaperWindowBySpace {
-                        guard !self.inflightSpaces.contains(spaceID) else { continue }
-                        self.inflightSpaces.insert(spaceID)
-                        Task { @MainActor [weak self] in
-                            let image = await thumbnails.captureWindowByID(windowID, maxPixel: maxPixel)
+                    let pairs = staleDesktopSpaceIDs.compactMap { sid -> (UInt64, CGWindowID)? in
+                        guard let wid = wallpaperWindowBySpace[sid], !self.inflightSpaces.contains(sid) else { return nil }
+                        self.inflightSpaces.insert(sid)
+                        return (sid, wid)
+                    }
+                    guard !pairs.isEmpty else { return }
+                    // 串行截取各桌面壁纸小图并在后台一次性预模糊，避免与主缩略图并发叠加触发 6+ 路 GPU 截图。
+                    Task { @MainActor [weak self] in
+                        defer {
+                            if let self {
+                                for (sid, _) in pairs { self.inflightSpaces.remove(sid) }
+                            }
+                        }
+                        for (spaceID, windowID) in pairs {
                             guard let self else { return }
-                            self.inflightSpaces.remove(spaceID)
+                            if thumbnails.isCaptureDeferred { break }
+                            let image = await thumbnails.captureWindowByID(windowID, maxPixel: maxPixel)
                             if let image {
-                                self.spaceCache[spaceID] = SpaceEntry(image: image, capturedAt: Date())
+                                let blurred: CGImage? = await withCheckedContinuation { cont in
+                                    self.loaderQueue.async {
+                                        cont.resume(returning: Self.makeBlurredBackdrop(from: image))
+                                    }
+                                }
+                                self.spaceCache[spaceID] = SpaceEntry(image: image, blurred: blurred, capturedAt: Date())
                                 self.onUpdate?()
                             } else if self.spaceCache[spaceID]?.image == nil {
-                                self.spaceCache[spaceID] = SpaceEntry(image: nil, capturedAt: Date())
+                                self.spaceCache[spaceID] = SpaceEntry(image: nil, blurred: nil, capturedAt: Date())
                             }
                         }
                     }

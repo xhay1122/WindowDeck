@@ -138,6 +138,7 @@ final class ThumbnailView: NSView {
             imageLayer.contentsGravity = .resizeAspectFill
             imageLayer.contents = Self.crop(image, toAspect: bounds.width / bounds.height)
             imageLayer.shadowOpacity = 0
+            imageLayer.shadowPath = nil
         case .fitCenter:
             imageLayer.frame = ThumbnailLayout.fitRect(imageSize: imageSize, in: bounds)
             imageLayer.contentsGravity = .resizeAspect
@@ -146,6 +147,7 @@ final class ThumbnailView: NSView {
             imageLayer.shadowOpacity = effectiveAppearance.isDark ? 0.45 : 0.22
             imageLayer.shadowRadius = 8
             imageLayer.shadowOffset = CGSize(width: 0, height: 2)
+            imageLayer.shadowPath = CGPath(rect: imageLayer.bounds, transform: nil)
         }
     }
 

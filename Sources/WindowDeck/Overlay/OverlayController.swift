@@ -53,6 +53,7 @@ final class OverlayController: OverlayContentDelegate {
     private var spaceFilterByScreen: [ObjectIdentifier: DeckSpaceFilter] = [:]
     private var lastWallpaperSpaceIDs: Set<UInt64> = []
     private var deferredThumbnailWorkItem: DispatchWorkItem?
+    private weak var horizontalSwipeScreen: NSScreen?
 
     private let catalog: WindowCatalog
     private let thumbnails: ThumbnailService
@@ -166,9 +167,9 @@ final class OverlayController: OverlayContentDelegate {
         state = .presenting(mode)
         Log.overlay.info("present \(mode == .deck ? "deck" : "expose", privacy: .public), \(snapshot.windows.count) windows, \(snapshot.spaces.count) spaces")
 
-        // 刷新桌面壁纸（无需屏幕录制也能读取壁纸文件）与窗口缩略图。
+        // 刷新桌面壁纸（无需屏幕录制也能读取壁纸文件）与窗口缩略图（同时为牌堆提供预模糊壁纸底衬）。
         lastWallpaperSpaceIDs = Set(snapshot.spaces.map(\.id))
-        if mode == .deck, settings.deck.showSpacesBar {
+        if mode == .deck {
             wallpapers.refresh(
                 spaces: snapshot.spaces,
                 screens: contexts.map(\.0),
@@ -176,8 +177,9 @@ final class OverlayController: OverlayContentDelegate {
                 capturePerSpace: settings.showThumbnails
             )
         }
-        // 先用缓存渲染，同时通过单一有界队列按"可见卡片优先、顶部其他桌面长缓存"补刷缩略图。
+        // 先用缓存渲染，同时清理已关闭窗口旧缓存，并按"可见卡片优先、顶部其他桌面长缓存"补刷缩略图。
         if settings.showThumbnails {
+            thumbnails.prune(keeping: Set(snapshot.windows.keys))
             deferredThumbnailWorkItem?.cancel()
             deferredThumbnailWorkItem = nil
             thumbnails.refresh(
@@ -307,7 +309,7 @@ final class OverlayController: OverlayContentDelegate {
         }
 
         let currentSpaceIDSet = Set(snapshot.spaces.map(\.id))
-        if mode == .deck, settings.deck.showSpacesBar, (!isLiveUpdate || currentSpaceIDSet != lastWallpaperSpaceIDs) {
+        if mode == .deck, (!isLiveUpdate || currentSpaceIDSet != lastWallpaperSpaceIDs) {
             lastWallpaperSpaceIDs = currentSpaceIDSet
             wallpapers.refresh(
                 spaces: snapshot.spaces,
@@ -319,22 +321,8 @@ final class OverlayController: OverlayContentDelegate {
 
         guard settings.showThumbnails else { return }
         if isLiveUpdate {
-            // 覆盖层打开期间（尤其左右滑动切桌面时）绝不重截已有缓存的窗口，仅在切换稳定后补截缺失缩略图。
-            deferredThumbnailWorkItem?.cancel()
-            let delay: TimeInterval = (isSpaceSwitch || catalog.isInSpaceTransition) ? 0.38 : 0.05
-            let work = DispatchWorkItem { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self, self.isVisible, self.settings.showThumbnails else { return }
-                    self.deferredThumbnailWorkItem = nil
-                    self.thumbnails.refresh(
-                        self.panels.flatMap { $0.content.visibleWindows },
-                        extraIDs: self.panels.flatMap { $0.content.spacePreviewWindowIDs },
-                        missingOnly: true
-                    )
-                }
-            }
-            deferredThumbnailWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            // 覆盖层打开期间（尤其左右滑动切桌面时）绝不重截已有缓存的窗口，仅在切换与滑动完全停稳后补截缺失缩略图。
+            scheduleDeferredMissingThumbnails(delay: (isSpaceSwitch || catalog.isInSpaceTransition) ? 0.48 : 0.08)
         } else {
             deferredThumbnailWorkItem?.cancel()
             deferredThumbnailWorkItem = nil
@@ -345,6 +333,27 @@ final class OverlayController: OverlayContentDelegate {
                 extraMaxAge: 30
             )
         }
+    }
+
+    private func scheduleDeferredMissingThumbnails(delay: TimeInterval) {
+        deferredThumbnailWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isVisible, self.settings.showThumbnails else { return }
+                self.deferredThumbnailWorkItem = nil
+                if self.catalog.isInSpaceTransition || self.thumbnails.isCaptureDeferred {
+                    self.scheduleDeferredMissingThumbnails(delay: 0.45)
+                    return
+                }
+                self.thumbnails.refresh(
+                    self.panels.flatMap { $0.content.visibleWindows },
+                    extraIDs: self.panels.flatMap { $0.content.spacePreviewWindowIDs },
+                    missingOnly: true
+                )
+            }
+        }
+        deferredThumbnailWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func switchMode(to mode: OverlayMode) {
@@ -381,6 +390,33 @@ final class OverlayController: OverlayContentDelegate {
         for (_, content) in panels { content.refreshBrowserTabPreview() }
     }
 
+    func handleHorizontalSwipe(_ event: HorizontalSwipeEvent) {
+        switch state {
+        case .visible(.deck), .presenting(.deck): break
+        default:
+            horizontalSwipeScreen = nil
+            return
+        }
+        switch event {
+        case .began:
+            let targetScreen = CoordinateConverter.screenWithMouse ?? panels.first?.content.screen
+            horizontalSwipeScreen = targetScreen
+            if let targetScreen, let content = panels.first(where: { $0.content.screen == targetScreen })?.content {
+                content.handleHorizontalSwipe(event)
+            }
+        case .changed:
+            let targetScreen = horizontalSwipeScreen ?? CoordinateConverter.screenWithMouse ?? panels.first?.content.screen
+            if let targetScreen, let content = panels.first(where: { $0.content.screen == targetScreen })?.content {
+                content.handleHorizontalSwipe(event)
+            }
+        case .ended:
+            for (_, content) in panels {
+                content.handleHorizontalSwipe(event)
+            }
+            horizontalSwipeScreen = nil
+        }
+    }
+
     func screensDidChange() {
         if isVisible { dismiss(focusing: nil) }
     }
@@ -394,6 +430,7 @@ final class OverlayController: OverlayContentDelegate {
         }
         deferredThumbnailWorkItem?.cancel()
         deferredThumbnailWorkItem = nil
+        horizontalSwipeScreen = nil
         state = .dismissing
         if let window {
             catalog.perform(.focus(precise: settings.preciseFocus), on: window)
@@ -631,6 +668,7 @@ final class OverlayController: OverlayContentDelegate {
         }
         deferredThumbnailWorkItem?.cancel()
         deferredThumbnailWorkItem = nil
+        horizontalSwipeScreen = nil
         for (panel, _) in panels { panel.orderOut(nil) }
         panels.removeAll()
         spaceFilterByScreen.removeAll()

@@ -6,10 +6,17 @@ import WindowDeckCore
 /// 触控回调与主线程共享的状态。回调在私有线程上执行，只做轻量计算。
 private struct GestureSharedState: Sendable {
     var enabled = false
+    var observeHorizontal = false
     var config = SwipeRecognizerConfig()
+    var horizontalConfig = HorizontalSwipeTrackerConfig()
     /// 每个设备一个识别器，避免内置触控板与外接触控板的帧交错。
     var recognizers: [UInt: SwipeRecognizer] = [:]
+    var horizontalTrackers: [UInt: HorizontalSwipeTracker] = [:]
     var handler: (@Sendable (SwipeDirection) -> Void)?
+    var horizontalHandler: (@Sendable (HorizontalSwipeEvent) -> Void)?
+    /// 合并 120Hz 触控回调中的 `.changed` 帧，确保主队列只消费最新位移。
+    var pendingHorizontalChanged: Double?
+    var horizontalChangedScheduled = false
     var framesReceived: UInt64 = 0
     var lastFingerCount = 0
     var lastRawSample: String = ""
@@ -21,20 +28,69 @@ private func contactFrameCallback(_ device: Multitouch.DeviceRef?, _ touches: Un
     let raw = Multitouch.readTouches(touches, count: count)
     let active = raw.filter { $0.state == Multitouch.touchingState }.map { TouchPoint(id: $0.identifier, x: $0.x, y: $0.y) }
     let key = UInt(bitPattern: device)
-    let (direction, handler) = gestureShared.withLock { state -> (SwipeDirection?, (@Sendable (SwipeDirection) -> Void)?) in
+    let frame = TouchFrame(timestamp: timestamp, touches: active)
+
+    let (direction, handler, immediateHoriz, shouldScheduleChanged, horizHandler) = gestureShared.withLock {
+        state -> (
+            SwipeDirection?,
+            (@Sendable (SwipeDirection) -> Void)?,
+            HorizontalSwipeEvent?,
+            Bool,
+            (@Sendable (HorizontalSwipeEvent) -> Void)?
+        ) in
         state.framesReceived &+= 1
         state.lastFingerCount = active.count
         if let first = raw.first {
             state.lastRawSample = String(format: "id=%d state=%d x=%.3f y=%.3f n=%d", first.identifier, first.state, first.x, first.y, raw.count)
         }
-        guard state.enabled else { return (nil, nil) }
-        var recognizer = state.recognizers[key] ?? SwipeRecognizer(config: state.config)
-        let result = recognizer.process(TouchFrame(timestamp: timestamp, touches: active))
-        state.recognizers[key] = recognizer
-        return (result, state.handler)
+
+        var verticalResult: SwipeDirection?
+        if state.enabled {
+            var recognizer = state.recognizers[key] ?? SwipeRecognizer(config: state.config)
+            verticalResult = recognizer.process(frame)
+            state.recognizers[key] = recognizer
+        }
+
+        var immediateHorizEvent: HorizontalSwipeEvent?
+        var scheduleChanged = false
+        if state.observeHorizontal {
+            var tracker = state.horizontalTrackers[key] ?? HorizontalSwipeTracker(config: state.horizontalConfig)
+            if let event = tracker.process(frame) {
+                switch event {
+                case .began, .ended:
+                    state.pendingHorizontalChanged = nil
+                    immediateHorizEvent = event
+                case let .changed(dx):
+                    state.pendingHorizontalChanged = dx
+                    if !state.horizontalChangedScheduled {
+                        state.horizontalChangedScheduled = true
+                        scheduleChanged = true
+                    }
+                }
+            }
+            state.horizontalTrackers[key] = tracker
+        }
+        return (verticalResult, state.handler, immediateHorizEvent, scheduleChanged, state.horizontalHandler)
     }
+
     if let direction, let handler {
         handler(direction)
+    }
+    if let immediateHoriz, let horizHandler {
+        horizHandler(immediateHoriz)
+    }
+    if shouldScheduleChanged, let horizHandler {
+        DispatchQueue.main.async {
+            let latestDX: Double? = gestureShared.withLock { state in
+                state.horizontalChangedScheduled = false
+                let dx = state.pendingHorizontalChanged
+                state.pendingHorizontalChanged = nil
+                return dx
+            }
+            if let latestDX {
+                horizHandler(.changed(deltaX: latestDX))
+            }
+        }
     }
     return 0
 }
@@ -50,6 +106,8 @@ final class GestureService {
     }
 
     var onSwipe: ((SwipeDirection) -> Void)?
+    /// 被动感知 3/4 指水平切桌面滑动（用于即时暂停后台截图与覆盖层跟手滑动）。
+    var onHorizontalSwipe: ((HorizontalSwipeEvent) -> Void)?
 
     private var deviceList: CFArray?
     private var devices: [Multitouch.DeviceRef] = []
@@ -64,9 +122,12 @@ final class GestureService {
         config.fingers = settings.fingers
         config.distanceThreshold = settings.distanceThreshold
         let finalConfig = config
+        let horizontalConfig = HorizontalSwipeTrackerConfig(allowedFingerCounts: Self.detectSystemHorizontalSwipeFingers())
         gestureShared.withLock { state in
             state.config = finalConfig
+            state.horizontalConfig = horizontalConfig
             state.recognizers.removeAll()
+            state.horizontalTrackers.removeAll()
         }
         if settings.enabled {
             start()
@@ -82,9 +143,22 @@ final class GestureService {
                 MainActor.assumeIsolated { self?.deliver(direction) }
             }
         }
+        let horizontalHandler: @Sendable (HorizontalSwipeEvent) -> Void = { [weak self] event in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.deliverHorizontal(event) }
+            } else {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.deliverHorizontal(event) }
+                }
+            }
+        }
+        let horizontalConfig = HorizontalSwipeTrackerConfig(allowedFingerCounts: Self.detectSystemHorizontalSwipeFingers())
         gestureShared.withLock { state in
             state.handler = handler
+            state.horizontalHandler = horizontalHandler
+            state.horizontalConfig = horizontalConfig
             state.enabled = true
+            state.observeHorizontal = true
         }
         openDevices()
         isRunning = true
@@ -102,7 +176,11 @@ final class GestureService {
         guard isRunning else { return }
         gestureShared.withLock { state in
             state.enabled = false
+            state.observeHorizontal = false
             state.handler = nil
+            state.horizontalHandler = nil
+            state.pendingHorizontalChanged = nil
+            state.horizontalChangedScheduled = false
         }
         closeDevices()
         pollTimer?.invalidate()
@@ -137,6 +215,30 @@ final class GestureService {
         onSwipe?(direction)
     }
 
+    private func deliverHorizontal(_ event: HorizontalSwipeEvent) {
+        guard !Self.isScreenLocked else { return }
+        onHorizontalSwipe?(event)
+    }
+
+    /// 读取系统触控板设置中用于切换全屏应用/桌面的水平轻扫手指数（默认支持 3/4 指）。
+    private static func detectSystemHorizontalSwipeFingers() -> Set<Int> {
+        let domains = ["com.apple.AppleMultitouchTrackpad", "com.apple.driver.AppleBluetoothMultitouch.trackpad"]
+        func intValue(_ key: String) -> Int? {
+            for domain in domains {
+                if let val = CFPreferencesCopyAppValue(key as CFString, domain as CFString) as? NSNumber {
+                    return val.intValue
+                }
+            }
+            return nil
+        }
+        let three = intValue("TrackpadThreeFingerHorizSwipeGesture")
+        let four = intValue("TrackpadFourFingerHorizSwipeGesture")
+        var result = Set<Int>()
+        if (three ?? 2) == 2 { result.insert(3) }
+        if (four ?? 2) == 2 { result.insert(4) }
+        return result.isEmpty ? [3, 4] : result
+    }
+
     private func openDevices() {
         guard let list = Multitouch.deviceList(), let register = Multitouch.registerFn, let startFn = Multitouch.startFn else { return }
         deviceList = list
@@ -154,7 +256,12 @@ final class GestureService {
         }
         devices.removeAll()
         deviceList = nil
-        gestureShared.withLock { $0.recognizers.removeAll() }
+        gestureShared.withLock {
+            $0.recognizers.removeAll()
+            $0.horizontalTrackers.removeAll()
+            $0.pendingHorizontalChanged = nil
+            $0.horizontalChangedScheduled = false
+        }
     }
 
     private func restartDevices() {

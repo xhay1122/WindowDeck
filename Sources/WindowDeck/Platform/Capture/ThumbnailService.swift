@@ -4,17 +4,14 @@ import Foundation
 @preconcurrency import ScreenCaptureKit
 import WindowDeckCore
 
-/// 窗口截图、缓存、按需刷新与预热。
+/// 窗口截图、确定性 LRU 缓存、按需刷新与滑动期避让。
 @MainActor
 final class ThumbnailService {
-    final class Thumbnail {
+    private struct CacheEntry {
         let image: CGImage
         let capturedAt: Date
-
-        init(image: CGImage, capturedAt: Date) {
-            self.image = image
-            self.capturedAt = capturedAt
-        }
+        let cost: Int
+        var accessSeq: UInt64
     }
 
     /// 截图完成（窗口 ID, 新图）。
@@ -26,87 +23,181 @@ final class ThumbnailService {
         }
     }
 
-    var quality: ThumbnailQuality = .balanced
+    var quality: ThumbnailQuality = .balanced {
+        didSet {
+            if quality != oldValue {
+                evictIfNeeded(targetBytes: maxCacheBytes)
+            }
+        }
+    }
+
     /// 超过该时间的缓存才在打开时刷新。
     var staleInterval: TimeInterval = 4
 
-    private let cache = NSCache<NSNumber, Thumbnail>()
+    /// 水平滑动或切桌面动画期间暂停新的 GPU 截图，避免与 WindowServer 抢合成资源。
+    var isCaptureDeferred: Bool {
+        isSwipePaused || Date() < pausedUntil
+    }
+
+    private var cache: [CGWindowID: CacheEntry] = [:]
+    private var totalCacheBytes = 0
+    private var accessSeq: UInt64 = 0
+    private var failedAt: [CGWindowID: Date] = [:]
     private var scWindows: [CGWindowID: SCWindow] = [:]
     private var contentFetchedAt: Date?
     private var contentTask: Task<Void, Never>?
     private var inflight: Set<CGWindowID> = []
+    private var isSwipePaused = false
+    private var pausedUntil: Date = .distantPast
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
     private let maxConcurrent = 3
+    private let failureCooldown: TimeInterval = 20
+
+    /// 按清晰度动态分配缓存上限（避免 `high` 2560px 下 25+ 窗口反复淘汰重截），同时按物理内存封顶。
+    private var maxCacheBytes: Int {
+        let desiredMB: Int = switch quality {
+        case .low: 180
+        case .balanced: 360
+        case .high: 640
+        }
+        let desired = desiredMB * 1024 * 1024
+        let ramCap = max(200 * 1024 * 1024, Int(min(ProcessInfo.processInfo.physicalMemory / 24, UInt64(Int.max))))
+        return min(desired, ramCap)
+    }
 
     init() {
-        // 约 200MB：成本按像素字节数计算。
-        cache.totalCostLimit = 200 * 1024 * 1024
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let event = source.data
+                if event.contains(.critical) {
+                    self.clear()
+                } else if event.contains(.warning) {
+                    self.evictIfNeeded(targetBytes: self.maxCacheBytes / 3)
+                }
+            }
+        }
+        source.resume()
+        memoryPressureSource = source
+    }
+
+    deinit {
+        memoryPressureSource?.cancel()
+    }
+
+    func setSwipePaused(_ paused: Bool) {
+        isSwipePaused = paused
+        if !paused {
+            // 手指抬起后留出短暂缓冲，等 macOS 切桌面回弹动画落地再恢复后台补截。
+            deferCaptures(for: 0.35)
+        }
+    }
+
+    func deferCaptures(for seconds: TimeInterval) {
+        let deadline = Date().addingTimeInterval(seconds)
+        if deadline > pausedUntil {
+            pausedUntil = deadline
+        }
     }
 
     func cached(_ id: CGWindowID) -> CGImage? {
-        cache.object(forKey: NSNumber(value: id))?.image
+        guard var entry = cache[id] else { return nil }
+        accessSeq &+= 1
+        entry.accessSeq = accessSeq
+        cache[id] = entry
+        return entry.image
     }
 
     func cachedEntry(_ id: CGWindowID) -> (image: CGImage, capturedAt: Date)? {
-        guard let item = cache.object(forKey: NSNumber(value: id)) else { return nil }
-        return (item.image, item.capturedAt)
+        guard var entry = cache[id] else { return nil }
+        accessSeq &+= 1
+        entry.accessSeq = accessSeq
+        cache[id] = entry
+        return (entry.image, entry.capturedAt)
+    }
+
+    /// 清理已关闭窗口的缓存与失败记录，防止僵尸条目挤占活跃窗口空间。
+    func prune(keeping activeIDs: Set<CGWindowID>) {
+        guard !activeIDs.isEmpty else { return }
+        for id in Array(cache.keys) where !activeIDs.contains(id) {
+            if let removed = cache.removeValue(forKey: id) {
+                totalCacheBytes = max(0, totalCacheBytes - removed.cost)
+            }
+        }
+        for id in Array(failedAt.keys) where !activeIDs.contains(id) {
+            failedAt[id] = nil
+        }
     }
 
     /// 轻量截取单窗口的小尺寸预览图（不写入主窗口缓存，供浏览器标签页预览压缩缓存使用）。
     func capturePreview(for window: WindowInfo, maxPixel: Double) async -> CGImage? {
-        guard isEnabled, PermissionService.isScreenRecordingGranted, !window.isMinimized else { return nil }
+        guard isEnabled, !isCaptureDeferred, PermissionService.isScreenRecordingGranted, !window.isMinimized else { return nil }
         await ensureContent(for: [window.id])
+        guard !isCaptureDeferred else { return nil }
         let scale = NSScreen.main?.backingScaleFactor ?? 2
         let job = CaptureJob(id: window.id, frame: window.frame, scWindow: scWindows[window.id], scale: scale, maxPixel: maxPixel, trimEdges: true)
         return await Self.capture(job)
     }
 
-    /// 按窗口 ID 直接截取小图（不写入窗口主缓存，供桌面壁纸窗口与未入目录的全屏窗口使用）。
+    /// 按窗口 ID 直接截取小图（不写入窗口主缓存，供桌面壁纸窗口使用）。
     func captureWindowByID(_ windowID: CGWindowID, maxPixel: Double, trimEdges: Bool = false) async -> CGImage? {
-        guard PermissionService.isScreenRecordingGranted else { return nil }
+        guard !isCaptureDeferred, PermissionService.isScreenRecordingGranted else { return nil }
         await ensureContent(for: [windowID])
-        guard let scWin = scWindows[windowID] else { return nil }
+        guard !isCaptureDeferred, let scWin = scWindows[windowID] else { return nil }
         let scale = NSScreen.main?.backingScaleFactor ?? 2
         let job = CaptureJob(id: windowID, frame: scWin.frame, scWindow: scWin, scale: scale, maxPixel: maxPixel, trimEdges: trimEdges)
         return await Self.capture(job)
     }
 
-    /// 合并刷新可见卡片与顶部多桌面条预览窗口，统一进入单一有界并发队列，避免同时并发 8+ 路 GPU 截图。
+    /// 合并刷新可见卡片与顶部多桌面条预览窗口，统一进入单一有界并发队列，并在切桌面滑动期间自动暂停避让。
     func refresh(
         _ windows: [WindowInfo],
         extraIDs: [CGWindowID] = [],
         force: Bool = false,
         visibleMaxAge: TimeInterval? = nil,
         extraMaxAge: TimeInterval = 30,
-        missingOnly: Bool = false
+        missingOnly: Bool = false,
+        respectDeferral: Bool = true
     ) {
         guard isEnabled, PermissionService.isScreenRecordingGranted else { return }
+        if respectDeferral, isCaptureDeferred { return }
+
         let now = Date()
         let visibleTTL = visibleMaxAge ?? staleInterval
-        var queued: [(id: CGWindowID, frame: CGRect?)] = []
+        let visibleMaxPixel = quality.maxPixelDimension
+        // 其他桌面与顶部预览条窗口封顶 1600px：切过去作牌堆卡仍为 2× Retina 锐利度，同时降低 ~65% 显存与截图耗时。
+        let extraMaxPixel = min(quality.maxPixelDimension, 1600)
+
+        var queued: [(id: CGWindowID, frame: CGRect?, maxPixel: Double)] = []
         var seen = Set<CGWindowID>()
 
         for w in windows where !w.isMinimized && w.id > 0 && seen.insert(w.id).inserted {
             guard !inflight.contains(w.id) else { continue }
             if !force {
-                if let existing = cache.object(forKey: NSNumber(value: w.id)) {
+                if let existing = cache[w.id] {
                     if missingOnly || now.timeIntervalSince(existing.capturedAt) <= visibleTTL {
                         continue
                     }
+                } else if let failed = failedAt[w.id], now.timeIntervalSince(failed) < failureCooldown {
+                    continue
                 }
             }
-            queued.append((w.id, w.frame))
+            queued.append((w.id, w.frame, visibleMaxPixel))
         }
 
         for id in extraIDs where id > 0 && seen.insert(id).inserted {
             guard !inflight.contains(id) else { continue }
             if !force {
-                if let existing = cache.object(forKey: NSNumber(value: id)) {
+                if let existing = cache[id] {
                     if missingOnly || now.timeIntervalSince(existing.capturedAt) <= extraMaxAge {
                         continue
                     }
+                } else if let failed = failedAt[id], now.timeIntervalSince(failed) < failureCooldown {
+                    continue
                 }
             }
-            queued.append((id, nil))
+            queued.append((id, nil, extraMaxPixel))
         }
 
         guard !queued.isEmpty else { return }
@@ -114,8 +205,11 @@ final class ThumbnailService {
 
         Task { @MainActor in
             await self.ensureContent(for: queued.map(\.id))
+            if respectDeferral, self.isCaptureDeferred {
+                for item in queued { self.inflight.remove(item.id) }
+                return
+            }
             let scale = NSScreen.main?.backingScaleFactor ?? 2
-            let maxPixel = self.quality.maxPixelDimension
             let jobs = queued.compactMap { item -> CaptureJob? in
                 guard let scWin = self.scWindows[item.id] else {
                     self.inflight.remove(item.id)
@@ -126,20 +220,27 @@ final class ThumbnailService {
                     frame: item.frame ?? scWin.frame,
                     scWindow: scWin,
                     scale: scale,
-                    maxPixel: maxPixel,
+                    maxPixel: item.maxPixel,
                     trimEdges: true
                 )
             }
             await withTaskGroup(of: (CGWindowID, CGImage?).self) { group in
                 var next = 0
                 while next < min(self.maxConcurrent, jobs.count) {
+                    if respectDeferral, self.isCaptureDeferred { break }
                     let job = jobs[next]
                     group.addTask { (job.id, await Self.capture(job)) }
                     next += 1
                 }
                 while let (id, image) = await group.next() {
                     self.inflight.remove(id)
-                    if let image { self.store(image, for: id) }
+                    if let image {
+                        self.failedAt[id] = nil
+                        self.store(image, for: id)
+                    } else {
+                        self.failedAt[id] = Date()
+                    }
+                    if respectDeferral, self.isCaptureDeferred { continue }
                     if next < jobs.count {
                         let job = jobs[next]
                         group.addTask { (job.id, await Self.capture(job)) }
@@ -158,11 +259,13 @@ final class ThumbnailService {
 
     /// 直接写入缓存（离屏预览用）。
     func inject(_ image: CGImage, for id: CGWindowID) {
-        cache.setObject(Thumbnail(image: image, capturedAt: Date()), forKey: NSNumber(value: id), cost: image.bytesPerRow * image.height)
+        store(image, for: id, notify: false)
     }
 
     func clear() {
-        cache.removeAllObjects()
+        cache.removeAll()
+        totalCacheBytes = 0
+        failedAt.removeAll()
         scWindows.removeAll()
         contentFetchedAt = nil
     }
@@ -174,15 +277,36 @@ final class ThumbnailService {
 
     // MARK: 刷新
 
-    /// 窗口失去焦点时预热截图，保证打开覆盖层时缓存基本是新的。
+    /// 窗口失去焦点时按冷却时间预热截图（切桌面期间自动避让，且不重复强制重截刚刚截过的窗口）。
     func prewarm(_ window: WindowInfo) {
-        refresh([window], force: true)
+        guard !isCaptureDeferred else { return }
+        refresh([window], force: false, visibleMaxAge: 8, respectDeferral: true)
     }
 
-    private func store(_ image: CGImage, for id: CGWindowID) {
-        let cost = image.bytesPerRow * image.height
-        cache.setObject(Thumbnail(image: image, capturedAt: Date()), forKey: NSNumber(value: id), cost: cost)
-        onUpdate?(id, image)
+    private func store(_ image: CGImage, for id: CGWindowID, notify: Bool = true) {
+        let cost = max(image.bytesPerRow * image.height, 1)
+        if let old = cache[id] {
+            totalCacheBytes = max(0, totalCacheBytes - old.cost)
+        }
+        accessSeq &+= 1
+        cache[id] = CacheEntry(image: image, capturedAt: Date(), cost: cost, accessSeq: accessSeq)
+        totalCacheBytes += cost
+        evictIfNeeded(targetBytes: maxCacheBytes, protecting: id)
+        if notify {
+            onUpdate?(id, image)
+        }
+    }
+
+    private func evictIfNeeded(targetBytes: Int, protecting protectedID: CGWindowID? = nil) {
+        guard totalCacheBytes > targetBytes else { return }
+        let ordered = cache
+            .filter { $0.key != protectedID }
+            .sorted { $0.value.accessSeq < $1.value.accessSeq }
+        for (id, entry) in ordered {
+            guard totalCacheBytes > targetBytes else { break }
+            cache.removeValue(forKey: id)
+            totalCacheBytes = max(0, totalCacheBytes - entry.cost)
+        }
     }
 
     /// 维护 [CGWindowID: SCWindow]：缺少目标窗口或已过期时重新获取。

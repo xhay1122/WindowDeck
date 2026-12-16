@@ -202,4 +202,126 @@ struct SpacesTests {
         let roundTripped = try SettingsCodec.decode(try SettingsCodec.encode(custom))
         #expect(roundTripped.deck == custom.deck)
     }
+
+    @Test func horizontalSwipeTrackerDetectsHorizontalAndIgnoresVertical() {
+        func touches(count: Int, x: Float, y: Float) -> [TouchPoint] {
+            (0..<count).map { TouchPoint(id: Int32($0 + 1), x: x + Float($0) * 0.05, y: y) }
+        }
+
+        var tracker = HorizontalSwipeTracker()
+        // Three-finger horizontal swipe left -> began, changed, ended.
+        #expect(tracker.process(TouchFrame(timestamp: 0.00, touches: touches(count: 3, x: 0.50, y: 0.50))) == nil)
+        #expect(tracker.process(TouchFrame(timestamp: 0.01, touches: touches(count: 3, x: 0.49, y: 0.50))) == nil)
+        let began = tracker.process(TouchFrame(timestamp: 0.02, touches: touches(count: 3, x: 0.46, y: 0.50)))
+        guard case let .began(dx1) = began else {
+            Issue.record("expected .began, got \(String(describing: began))")
+            return
+        }
+        #expect(dx1 < -0.03)
+        #expect(tracker.isActive)
+
+        let changed = tracker.process(TouchFrame(timestamp: 0.04, touches: touches(count: 3, x: 0.38, y: 0.50)))
+        guard case let .changed(dx2) = changed else {
+            Issue.record("expected .changed, got \(String(describing: changed))")
+            return
+        }
+        #expect(dx2 < dx1)
+
+        let ended = tracker.process(TouchFrame(timestamp: 0.06, touches: []))
+        guard case let .ended(dxEnd, vx) = ended else {
+            Issue.record("expected .ended, got \(String(describing: ended))")
+            return
+        }
+        #expect(dxEnd == dx2)
+        #expect(vx < 0)
+        #expect(!tracker.isActive)
+
+        // Vertical three-finger swipe up should NOT trigger horizontal swipe.
+        #expect(tracker.process(TouchFrame(timestamp: 0.20, touches: touches(count: 3, x: 0.50, y: 0.30))) == nil)
+        #expect(tracker.process(TouchFrame(timestamp: 0.22, touches: touches(count: 3, x: 0.51, y: 0.36))) == nil)
+        #expect(tracker.process(TouchFrame(timestamp: 0.24, touches: touches(count: 3, x: 0.58, y: 0.46))) == nil)
+        #expect(!tracker.isActive)
+        #expect(tracker.process(TouchFrame(timestamp: 0.26, touches: [])) == nil)
+
+        // Four-finger horizontal swipe also works.
+        #expect(tracker.process(TouchFrame(timestamp: 0.40, touches: touches(count: 4, x: 0.40, y: 0.50))) == nil)
+        let began4 = tracker.process(TouchFrame(timestamp: 0.42, touches: touches(count: 4, x: 0.45, y: 0.50)))
+        if case let .began(dx4) = began4 {
+            #expect(dx4 > 0.04)
+        } else {
+            Issue.record("expected .began for 4 fingers")
+        }
+    }
+
+    @Test func horizontalSwipePhysicsDampingAndDirection() {
+        let width: CGFloat = 1920
+        let stride = HorizontalSwipePhysics.pageStride(for: width)
+        #expect(stride == width + HorizontalSwipePhysics.pageGap)
+
+        // 1:1 linear follow when neighbor exists, rubber-band when at boundary.
+        let free = HorizontalSwipePhysics.carouselOffset(
+            deltaX: -0.25,
+            containerWidth: width,
+            hasPreviousSpace: false,
+            hasNextSpace: true
+        )
+        let edge = HorizontalSwipePhysics.carouselOffset(
+            deltaX: 0.25,
+            containerWidth: width,
+            hasPreviousSpace: false,
+            hasNextSpace: true
+        )
+        #expect(abs(free - (-0.25 * width * HorizontalSwipePhysics.trackpadGain)) < 0.01)
+        #expect(edge > 0 && edge < width * 0.16)
+
+        // Commit thresholds: slow drag past 30% commits; quick flick commits; short slow drag cancels.
+        #expect(HorizontalSwipePhysics.commitDirection(
+            currentOffset: -stride * 0.35,
+            velocityX: -0.1,
+            containerWidth: width,
+            hasPreviousSpace: false,
+            hasNextSpace: true
+        ) == 1)
+        #expect(HorizontalSwipePhysics.commitDirection(
+            currentOffset: -stride * 0.12,
+            velocityX: -1.4,
+            containerWidth: width,
+            hasPreviousSpace: false,
+            hasNextSpace: true
+        ) == 1)
+        #expect(HorizontalSwipePhysics.commitDirection(
+            currentOffset: -stride * 0.12,
+            velocityX: -0.05,
+            containerWidth: width,
+            hasPreviousSpace: false,
+            hasNextSpace: true
+        ) == 0)
+        // Cannot commit past boundary.
+        #expect(HorizontalSwipePhysics.commitDirection(
+            currentOffset: stride * 0.40,
+            velocityX: 1.5,
+            containerWidth: width,
+            hasPreviousSpace: false,
+            hasNextSpace: true
+        ) == 0)
+
+        // Spring initial velocity is positive when moving toward target.
+        let vToward = HorizontalSwipePhysics.springInitialVelocity(
+            velocityX: -1.2,
+            fromOffset: -400,
+            toOffset: -stride,
+            containerWidth: width
+        )
+        #expect(vToward > 0 && vToward <= 10)
+
+        let spaces = [
+            SpaceInfo(id: 5, displayUUID: "D", index: 0, desktopNumber: 1, kind: .desktop, isCurrent: true),
+            SpaceInfo(id: 9, displayUUID: "D", index: 1, desktopNumber: 2, kind: .desktop, isCurrent: false),
+            SpaceInfo(id: 12, displayUUID: "D", index: 2, desktopNumber: nil, kind: .fullscreen, isCurrent: false),
+        ]
+        #expect(HorizontalSwipePhysics.slideDirection(fromSpaceID: 5, toSpaceID: 9, in: spaces) == 1)
+        #expect(HorizontalSwipePhysics.slideDirection(fromSpaceID: 12, toSpaceID: 5, in: spaces) == -1)
+        #expect(HorizontalSwipePhysics.slideDirection(fromSpaceID: 5, toSpaceID: 5, in: spaces) == 0)
+        #expect(HorizontalSwipePhysics.slideDirection(fromSpaceID: nil, toSpaceID: 9, in: spaces) == 0)
+    }
 }

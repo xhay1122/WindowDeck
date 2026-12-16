@@ -232,6 +232,10 @@ final class BrowserTabPreviewService {
 
     private func captureActiveTab(for window: WindowInfo, cooldown: TimeInterval) {
         guard isEnabled, !window.isMinimized, !inFlightWindows.contains(window.id) else { return }
+        // 切桌面或水平滑动期间不发 Chrome AppleEvents，避免在动画中途触发跨进程同步 IPC。
+        if catalog?.isInSpaceTransition == true || thumbnails?.isCaptureDeferred == true {
+            return
+        }
         inFlightWindows.insert(window.id)
         let pid = window.pid
         let windowSnapshot = window
