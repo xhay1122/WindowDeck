@@ -5,313 +5,58 @@
 */
 
 /* MARK: Menu bar */
-"WindowDeck：需要处理权限或手势冲突" = "WindowDeck: permissions or gesture conflicts need attention";
-"显示牌堆" = "Show Deck";
-"显示当前应用窗口" = "Show Current App Windows";
-"暂停手势" = "Pause Gestures";
-"⚠︎ 手势冲突：系统手势仍然开启" = "⚠︎ Gesture conflict: system gestures are still on";
-"打开触控板设置…" = "Open Trackpad Settings…";
-"手势不可用，请使用快捷键" = "Gestures unavailable, use shortcuts instead";
+"WindowDeck：需要授予辅助功能权限" = "WindowDeck: Accessibility permission required";
+"调度中心排序清单" = "Mission Control Sorted List";
+"桌面悬浮球" = "Floating Orb";
 "⚠︎ 授予辅助功能权限…" = "⚠︎ Grant Accessibility Permission…";
-"授予屏幕录制权限（显示缩略图）…" = "Grant Screen Recording Permission (for thumbnails)…";
 "设置…" = "Settings…";
 "权限与诊断…" = "Permissions & Diagnostics…";
 "退出 WindowDeck" = "Quit WindowDeck";
 
 /* MARK: Onboarding */
 "欢迎使用 WindowDeck" = "Welcome to WindowDeck";
-"三指上滑：按应用把窗口叠成牌堆；三指下滑：列出当前应用的窗口。" = "Swipe up with three fingers to stack windows into per-app decks; swipe down to list the current app's windows.";
+"macOS 原生调度中心增强：多窗口堆叠时在旁浮出清晰排序清单，与系统蓝框实时联动，点击沿原生动画直达。" = "Enhances macOS native Mission Control: shows a cleanly sorted window list alongside stacked windows, synced live with the system highlight frame—click to zoom right in with native animation.";
 "辅助功能权限（必需）" = "Accessibility Permission (required)";
-"用于读取窗口列表、聚焦 / 关闭 / 收起窗口。在系统设置中打开 WindowDeck 的开关，授权后这里会自动变为已完成。" = "Used to read the window list and to focus, close, or minimize windows. Turn on WindowDeck in System Settings; this step completes automatically once granted.";
+"用于读取原生调度中心与窗口标题、联动高亮以及聚焦 / 关闭窗口。在系统设置中打开 WindowDeck 开关后，此处会自动变为已完成。" = "Used to read native Mission Control and window titles, sync highlight selection, and focus or close windows. Turn on WindowDeck in System Settings; this step completes automatically once granted.";
 "打开授权" = "Grant Access";
-"屏幕录制权限（显示缩略图）" = "Screen Recording Permission (for thumbnails)";
-"用于截取窗口缩略图。授权后需要重新启动 WindowDeck；系统可能会定期再次确认。不授权也可以使用\"仅标题\"模式。" = "Used to capture window thumbnails. WindowDeck must be relaunched after granting, and macOS may ask again periodically. You can also use \"Titles Only\" mode without it.";
-"已授权，重新启动" = "Granted, Relaunch";
-"跳过，使用仅标题模式" = "Skip, Use Titles Only";
-"关闭系统的调度中心手势" = "Turn Off the System Mission Control Gestures";
-"在\"触控板 → 更多手势\"中把\"调度中心\"和\"App Exposé\"关闭（或改为四指）。之后仍可用 ⌃↑ / ⌃↓ 打开系统自带的调度中心。" = "In \"Trackpad → More Gestures\", turn off \"Mission Control\" and \"App Exposé\" (or switch them to four fingers). You can still open the system Mission Control with ⌃↑ / ⌃↓.";
-"打开触控板设置" = "Open Trackpad Settings";
-"当前系统上无法读取触控板数据，可以在设置中配置快捷键来打开 WindowDeck。" = "Trackpad data can't be read on this system. Configure keyboard shortcuts in Settings to open WindowDeck.";
+"开启系统「按应用程序成组窗口」（推荐）" = "Enable “Group windows by application” (recommended)";
+"已开启系统「按应用程序成组窗口」，无需修改任何触控板手势，直接使用三指上滑即可体验增强排序清单。" = "macOS “Group windows by application” is enabled. No trackpad gesture changes needed—just swipe up natively to use the sorted list.";
+"在 系统设置 → 桌面与程序坞 → 调度中心 中打开「按应用程序成组窗口」，让同应用多窗口自动成摞，配合 WindowDeck 排序清单效果最佳。无需关闭系统手势。" = "Turn on “Group windows by application” in System Settings → Desktop & Dock → Mission Control so windows of the same app stack cleanly for WindowDeck’s companion list. No system gestures need to be disabled.";
+"打开系统设置" = "Open System Settings";
 "打开设置…" = "Open Settings…";
 "完成" = "Done";
 
-/* MARK: Overlay */
-"未响应" = "Not Responding";
-"已隐藏" = "Hidden";
-"已收起" = "Minimized";
-"全屏" = "Full Screen";
-"其他桌面" = "Other Desktop";
-"按住 ⌥ Option 再点关闭" = "Hold ⌥ Option and click to close";
-"没有可显示的窗口" = "No windows to show";
-"「%@」没有可显示的窗口" = "“%@” has no windows to show";
-"没有当前应用" = "No current app";
-"⇥ 切换应用" = "⇥ Switch App";
-"操作失败：该窗口不支持或应用未响应" = "Action failed: the window doesn't support it or the app isn't responding";
-"隐藏应用" = "Hide App";
-"退出应用" = "Quit App";
+/* MARK: Common / Titles */
 "%lld 个窗口" = "%lld windows";
-"再点一次退出" = "Click again to quit";
 "%@ · 窗口 %ld" = "%@ · Window %ld";
+"已收起" = "Minimized";
+"关闭窗口" = "Close Window";
 
 /* MARK: Capabilities */
 "窗口 ID（_AXUIElementGetWindow）" = "Window ID (_AXUIElementGetWindow)";
 "无法识别窗口，基本功能不可用" = "Windows can't be identified; core features are unavailable";
-"桌面（Space）信息（SkyLight）" = "Desktop (Space) info (SkyLight)";
-"只展示当前桌面的窗口" = "Only windows on the current desktop are shown";
-"其他桌面窗口操作（远程 AX 令牌）" = "Windows on other desktops (remote AX token)";
-"其他桌面的窗口只读，点击时激活应用" = "Windows on other desktops are read-only; clicking activates the app";
-"触控板手势（MultitouchSupport）" = "Trackpad gestures (MultitouchSupport)";
-"手势不可用，请改用快捷键" = "Gestures unavailable; use keyboard shortcuts instead";
-"精确聚焦（SkyLight）" = "Precise focus (SkyLight)";
+"当前桌面（Space）识别（SkyLight）" = "Current Desktop (Space) Detection (SkyLight)";
+"无法精确过滤其他桌面的窗口" = "Cannot accurately filter out windows on other desktops";
+"精确聚焦（SkyLight）" = "Precise Focus (SkyLight)";
 "使用 AX 置前 + 抬升窗口" = "Uses AX activation + window raise";
-
-/* MARK: Gesture conflicts */
-"系统的调度中心 / App Exposé 手势仍在使用%lld指上下滑，需要在系统设置 → 触控板 → 更多手势中关闭。" = "The system Mission Control / App Exposé gestures still use %lld-finger vertical swipes. Turn them off in System Settings → Trackpad → More Gestures.";
-"已开启\"三指拖移\"，三指滑动会被当作拖拽。建议改用四指，或关闭三指拖移。" = "\"Three-finger drag\" is on, so three-finger swipes are treated as drags. Switch to four fingers or turn off three-finger drag.";
-"没有检测到手势冲突。" = "No gesture conflicts detected.";
 
 /* MARK: Logs */
 "无法读取日志：%@" = "Unable to read logs: %@";
 
-/* MARK: Hotkey recorder */
-"清除" = "Clear";
-"已被占用" = "In Use";
-"注册失败，可能被其他应用占用，请换一个组合" = "Registration failed; another app may be using this shortcut. Try a different combination.";
-"请按下快捷键…" = "Press a shortcut…";
-"点击录制" = "Click to Record";
-
 /* MARK: Settings — tabs */
-"通用" = "General";
-"外观" = "Appearance";
-"牌堆" = "Deck";
-"当前应用" = "Current App";
-"红绿灯" = "Window Buttons";
+"调度中心增强" = "Mission Control";
+"悬浮球" = "Floating Orb";
+"外观与标题" = "Appearance & Titles";
 "过滤" = "Filters";
+"通用" = "General";
 "权限与诊断" = "Permissions & Diagnostics";
 "WindowDeck 设置" = "WindowDeck Settings";
 
-/* MARK: Settings — General */
-"登录时启动" = "Launch at Login";
-"语言" = "Language";
-"跟随系统" = "System";
-"重新启动后生效。" = "Takes effect after relaunching.";
-"重新启动 WindowDeck" = "Relaunch WindowDeck";
-"触控板手势" = "Trackpad Gestures";
-"当前系统上无法读取触控板数据，请使用快捷键。" = "Trackpad data can't be read on this system. Please use keyboard shortcuts.";
-"启用手势（上滑显示牌堆，下滑显示当前应用窗口）" = "Enable gestures (swipe up for the deck, swipe down for current app windows)";
-"手指数" = "Fingers";
-"三指" = "Three";
-"四指" = "Four";
-"灵敏度" = "Sensitivity";
-"低" = "Low";
-"高" = "High";
-"快捷键" = "Keyboard Shortcuts";
-"默认不设置快捷键。按同一快捷键可收起，按另一个快捷键可在两个视图间切换。" = "No shortcuts are set by default. Press the same shortcut again to dismiss, or the other one to switch views.";
-"关闭系统手势后，仍可用 ⌃↑ / ⌃↓ 或 F3 打开系统自带的调度中心。WindowDeck 不会修改系统设置。" = "After turning off the system gestures, you can still open Mission Control with ⌃↑ / ⌃↓ or F3. WindowDeck never changes system settings.";
-
-/* MARK: Settings — Appearance */
-"应用主题" = "App Theme";
-"覆盖层主题" = "Overlay Theme";
-"跟随应用" = "Match App";
-"浅色" = "Light";
-"深色" = "Dark";
-"应用主题作用于设置窗口与引导窗口；覆盖层主题作用于牌堆和当前应用界面。" = "App theme applies to the settings and onboarding windows; overlay theme applies to the deck and current-app views.";
-"窗口内容" = "Window Content";
-"显示窗口缩略图" = "Show window thumbnails";
-"关闭后为\"仅标题\"模式：只显示应用和窗口标题，不需要屏幕录制权限。" = "When off, \"Titles Only\" mode shows just app and window titles and doesn't need Screen Recording permission.";
-"画质" = "Quality";
-"省内存" = "Low Memory";
-"均衡" = "Balanced";
-"清晰" = "Sharp";
-"标题" = "Titles";
-"字号 %lld" = "Font Size %lld";
-"字重" = "Weight";
-"常规" = "Regular";
-"中等" = "Medium";
-"半粗" = "Semibold";
-"粗体" = "Bold";
-"最多 %lld 行" = "Max lines: %lld";
-"过长时截断" = "Truncate Long Titles";
-"开头" = "Head";
-"中间" = "Middle";
-"末尾" = "Tail";
-"标题背景" = "Title Background";
-"无" = "None";
-"胶囊" = "Pill";
-"整条" = "Bar";
-"标题前显示应用名" = "Show app name before title";
-"去掉标题末尾的应用名" = "Remove app name at end of title";
-"弱化同一应用窗口标题的相同部分" = "Dim the shared parts of titles within an app";
-"突出显示项目名与主标题" = "Highlight project name and primary title";
-"将多段标题拆分出主次层级；对 VS Code / Cursor 等编辑器自动把项目名置前高亮、文件名弱化显示。如在编辑器里自定义过窗口标题格式，可关闭此项。" = "Splits multi-part titles into primary and secondary levels. For VS Code, Cursor, and similar editors, highlights the project name first and dims the file name. Turn off if you use a custom editor title format.";
-"背景与动画" = "Background & Animation";
-"遮罩深度" = "Backdrop Strength";
-"减少动态效果" = "Reduce Motion";
-"开" = "On";
-"关" = "Off";
-"一个很长很长的窗口标题，用来查看换行与截断的效果.swift — MyProject — 已修改 — Visual Studio Code" = "AVeryVeryLongWindowTitleToPreviewWrappingAndTruncation.swift — MyProject — Edited — Visual Studio Code";
-
-/* MARK: Settings — Deck / Current App / Window Buttons */
-"后层露出内容 %lld pt" = "Peek of Cards Behind: %lld pt";
-"最多堆叠 %lld 层" = "Max stack depth: %lld";
-"悬停牌堆时展开" = "Expand deck on hover";
-"显示没有窗口的应用" = "Show apps without windows";
-"同一应用的窗口叠成一摞，最近使用的在最前。每层后面的卡片露出\"标题 + 一截窗口内容\"，标题字号越大，露出的部分越高。" = "Windows of the same app are stacked with the most recently used on top. Each card behind shows its title plus a strip of content; larger title fonts reveal more.";
-"窗口比例" = "Window Proportions";
-"竖屏与异形窗口" = "Tall & Wide Windows";
-"居中完整" = "Fit in Card";
-"还原比例" = "Match Window";
-"裁切填满" = "Crop to Fill";
-"影响牌堆中竖屏（如 iPhone 镜像）或极宽窗口的展示：居中完整保持所有卡片外框统一并完整显示画面；还原比例按窗口真实比例调整卡片宽高；裁切填满始终从顶部裁切铺满卡片。" = "Controls how portrait (e.g. iPhone Mirroring) or ultra-wide windows appear in the deck: Fit in Card keeps uniform card frames and shows the whole window; Match Window resizes the card to the window's proportions; Crop to Fill crops from the top to fill the card.";
-"已收起的窗口放在底部条带" = "Put minimized windows in a bottom strip";
-"其他桌面的窗口单独分组" = "Group windows from other desktops separately";
-"在当前应用视图中按 ⇥ / ⇧⇥ 切换到其他应用的窗口。" = "In the current app view, press ⇥ / ⇧⇥ to switch to other apps' windows.";
-"显示时机" = "Show";
-"悬停时" = "On Hover";
-"始终" = "Always";
-"从不" = "Never";
-"关闭（红）" = "Close (red)";
-"收起（黄）" = "Minimize (yellow)";
-"全屏 / 缩放（绿）" = "Full Screen / Zoom (green)";
-"绿灯行为" = "Green Button Action";
-"缩放" = "Zoom";
-"关闭确认" = "Close Confirmation";
-"直接关闭" = "Close Immediately";
-"按住 ⌥ 才关闭" = "Require ⌥ Option";
-"再点一次确认" = "Click Twice";
-"关闭 / 收起后自动收起覆盖层" = "Dismiss overlay after closing / minimizing";
-"默认不收起，方便连续整理多个窗口。快捷键：⌘W 关闭、⌘M 收起选中的窗口。" = "Off by default so you can tidy up several windows in a row. Shortcuts: ⌘W closes and ⌘M minimizes the selected window.";
-
-/* MARK: Settings — Filters */
-"显示已收起的窗口" = "Show minimized windows";
-"显示已隐藏应用的窗口" = "Show windows of hidden apps";
-"显示其他桌面的窗口" = "Show windows on other desktops";
-"包含菜单栏工具类应用的窗口" = "Include windows of menu bar apps";
-"多显示器" = "Multiple Displays";
-"每块屏幕显示本屏窗口" = "Each display shows its own windows";
-"全部集中到鼠标所在屏幕" = "Show all on the display with the pointer";
-"排除的应用" = "Excluded Apps";
-
-/* MARK: Settings — Permissions & Diagnostics */
-"权限" = "Permissions";
-"辅助功能" = "Accessibility";
-"必需：读取与操作窗口" = "Required: read and control windows";
-"屏幕录制" = "Screen Recording";
-"显示缩略图时需要；授权后需重新启动" = "Needed for thumbnails; relaunch after granting";
-"系统能力" = "System Capabilities";
-"降级：%@" = "Fallback: %@";
-"触控设备" = "Touch Devices";
-"%lld 个" = "%lld";
-"（未启动）" = " (not started)";
-"已收到触控帧" = "Touch Frames Received";
-"当前手指数" = "Current Finger Count";
-"原始数据" = "Raw Data";
-"未设置" = "not set";
-"系统偏好" = "System Preferences";
-"垂直轻扫=%@ 调度中心=%@ App Exposé=%@ 三指拖移=%@" = "Vertical swipe=%@ Mission Control=%@ App Exposé=%@ Three-finger drag=%@";
-"手势诊断" = "Gesture Diagnostics";
-"把手指放在触控板上，\"当前手指数\"应随之变化；x / y 应在 0–1 之间变化。若不变化，说明当前系统上触控数据格式与预期不符。" = "Place fingers on the trackpad: \"Current Finger Count\" should follow, and x / y should vary between 0 and 1. If nothing changes, the touch data format on this system isn't what WindowDeck expects.";
-"配置" = "Configuration";
-"导出配置…" = "Export Settings…";
-"导入配置…" = "Import Settings…";
-"导出诊断信息…" = "Export Diagnostics…";
-"恢复默认设置" = "Restore Defaults";
-"已导出到 %@" = "Exported to %@";
-"导出失败：%@" = "Export failed: %@";
-"已导入" = "Imported";
-"导入失败：%@" = "Import failed: %@";
-"辅助功能=%@ 屏幕录制=%@" = "accessibility=%@ screenRecording=%@";
-"已授权" = "Granted";
-"去授权" = "Grant";
-
-/* MARK: Browser tabs */
-"T 显示窗口" = "T Show Windows";
-"T 显示标签页" = "T Show Tabs";
-"正在读取标签页…" = "Reading tabs…";
-"显示标签页需要允许 WindowDeck 控制「%@」（系统设置 → 隐私与安全性 → 自动化）" = "To show tabs, allow WindowDeck to control “%@” (System Settings → Privacy & Security → Automation)";
-"授权" = "Allow";
-"WindowDeck 没有控制「%@」的权限，请在 系统设置 → 隐私与安全性 → 自动化 中打开" = "WindowDeck isn’t allowed to control “%@”. Turn it on in System Settings → Privacy & Security → Automation";
-"打开系统设置" = "Open System Settings";
-"无法读取标签页：「%@」没有响应" = "Unable to read tabs: “%@” is not responding";
-"重试" = "Retry";
-"无痕" = "Incognito";
-"%lld 个窗口 · %lld 个标签页" = "%lld windows · %lld tabs";
-"%lld 个标签页" = "%lld tabs";
-"没有可显示的标签页" = "No tabs to show";
-"窗口 %lld" = "Window %lld";
-"关闭标签页" = "Close Tab";
-"关闭标签页失败：浏览器未响应" = "Couldn’t close the tab: the browser is not responding";
-"浏览器标签页" = "Browser Tabs";
-"启用 Chrome 标签页" = "Enable Chrome Tabs";
-"分组方式" = "Group By";
-"按域名" = "Domain";
-"按窗口" = "Window";
-"G 按窗口分组" = "G Group by Window";
-"G 按域名分组" = "G Group by Domain";
-"其他网站" = "Other Sites";
-"包含无痕窗口" = "Include incognito windows";
-"开启后，当前应用是 Chrome 时三指下滑显示全部标签页。通过 Apple Events 读取，首次使用时需要在系统弹窗中允许 WindowDeck 控制 Chrome（系统设置 → 隐私与安全性 → 自动化）。在当前应用视图中按 T 在窗口与标签页之间切换，G 切换分组方式，⌘W 关闭选中的标签页。" = "When on, swiping down with three fingers while Chrome is the current app shows all of its tabs. Tabs are read via Apple Events; the first time, allow WindowDeck to control Chrome in the system prompt (System Settings → Privacy & Security → Automation). In the current-app view, press T to switch between windows and tabs, G to change grouping, and ⌘W to close the selected tab.";
-"当前标签" = "Active Tab";
-"实时画面" = "Live";
-"刚刚缓存" = "Cached just now";
-"%lld 分钟前缓存" = "Cached %lld min ago";
-"%lld 小时前缓存" = "Cached %lld hr ago";
-"%lld 天前缓存" = "Cached %lld d ago";
-"授予「屏幕录制」权限后可预览页面画面" = "Grant Screen Recording permission to preview tab contents";
-"窗口已最小化，暂无法截取实时画面" = "Window is minimized; live capture unavailable";
-"正在获取当前页面画面…" = "Capturing current tab…";
-"未访问过的后台标签\n切换查看后将自动缓存预览" = "Unvisited background tab\nPreview will be cached after viewing";
-"点击预览或按 ↵ 切换  ·  ⌘W 关闭标签" = "Click preview or press ↵ to switch  ·  ⌘W to close";
-
-"悬浮球" = "Floating Orb";
-"显示桌面悬浮球" = "Show Floating Orb";
-"启用桌面悬浮球" = "Enable Floating Orb";
-"在桌面上显示可自由拖动的圆形半透明悬浮球，直接展示当前屏幕打开的应用图标，点击即可切换到对应窗口。" = "Show a draggable translucent circular orb that directly displays icons of apps open on the current display. Click any icon to switch to its window.";
-"多显示器与交互" = "Displays & Interaction";
-"多显示器模式" = "Multi-display mode";
-"单个可跨屏拖动" = "Single orb (draggable across displays)";
-"每块屏幕一个" = "One per display";
-"多窗口应用悬停展开窗口列表" = "Expand window list for multi-window apps";
-"开启后，悬停在有多个窗口的应用图标上会列出各窗口标题以直达指定窗口；关闭后，点击图标直接切换到当前屏幕最近使用的窗口。" = "When on, hovering an app with multiple windows lists its window titles so you can jump directly to one. When off, clicking the app icon switches to its most recently used window on this display.";
-"外观与位置" = "Appearance & Position";
-"闲置不透明度 %lld%%" = "Idle opacity %lld%%";
-"每页最多显示 %lld 个应用" = "Max %lld apps per page";
-"如果悬浮球被拖到角落或拔掉外接显示器后位置不合适，可以恢复默认位置。" = "Reset if the orb was dragged into a corner or became hard to reach after disconnecting a display.";
-"重置悬浮球位置" = "Reset Orb Position";
-"关闭窗口" = "Close Window";
-
-/* MARK: Multi-desktop (Spaces) */
-"桌面 %lld" = "Desktop %lld";
-"仅显示此桌面的窗口" = "Only show windows on this desktop";
-"取消筛选" = "Clear filter";
-"显示全部桌面" = "Show all desktops";
-"显示全部桌面 (0)" = "Show All Desktops (0)";
-"全部桌面 · 仅当前桌面 (0)" = "All Desktops · Current Only (0)";
-"仅显示当前桌面 (0)" = "Current Desktop Only (0)";
-"仅显示「%@」 · 全部桌面 (0)" = "Showing “%@” only · All Desktops (0)";
-"仅显示「%@」 · 返回当前桌面 (0)" = "Showing “%@” only · Current Desktop (0)";
-"多桌面" = "Desktops (Spaces)";
-"默认显示窗口" = "Default windows";
-"仅当前桌面" = "Current Desktop";
-"全部桌面" = "All Desktops";
-"顶部显示多桌面条" = "Show Spaces bar at top";
-"点击桌面缩略图" = "Clicking a desktop thumbnail";
-"切换系统桌面" = "Switch desktop";
-"先筛选窗口，再点切换" = "Filter windows first, click again to switch";
-"新建桌面" = "New Desktop";
-"新建桌面 (⌘N)" = "New Desktop (⌘N)";
-"未能新建桌面：可能已达系统上限或调度中心未响应" = "Couldn’t create a new desktop: system limit may be reached or Mission Control didn’t respond";
-"默认仅显示当前桌面的窗口，按 0 可在当前桌面与全部桌面间切换。顶部多桌面条常驻显示各桌面的实时预览（壁纸、窗口布局与全屏应用）以及「新建桌面」入口；按 1–9 切换或筛选桌面，⌥+1–9 筛选指定桌面，⌃← / ⌃→ 切换相邻桌面，⌘N 新建桌面。" = "By default, only windows on the current desktop are shown; press 0 to toggle all desktops. The top Spaces bar always shows live previews (wallpaper, window layout, full-screen apps) with a “+” button on the far right to create a desktop. Press 1–9 to switch or filter, ⌥+1–9 to filter a desktop, ⌃← / ⌃→ for adjacent desktops, and ⌘N to create one.";
-"关闭后，牌堆与当前应用视图将只显示当前桌面的窗口（不影响顶部多桌面条的预览与切换）。" = "When off, both Deck and Current App views show only the current desktop’s windows (the top Spaces bar previews and switching still work).";
-
-/* MARK: Mission Control Companion */
-"调度中心增强" = "Mission Control";
-"原生调度中心排序清单" = "Mission Control Sorted List";
+/* MARK: Settings — Mission Control Companion */
 "启用原生调度中心排序清单" = "Enable Mission Control Sorted List";
 "已检测到系统开启「按应用程序成组窗口」，配合使用效果最佳。" = "macOS “Group windows by application” is enabled—ideal for this companion list.";
 "建议在 系统设置 → 桌面与程序坞 → 调度中心 中开启「按应用程序成组窗口」，让同应用窗口自动聚拢成摞。" = "Tip: Turn on “Group windows by application” in System Settings → Desktop & Dock → Mission Control so windows of the same app stack cleanly.";
-"打开系统设置" = "Open System Settings";
-"保留 macOS 原生调度中心与三指切桌面的完整流畅度；当同一应用（如 VS Code、Chrome）打开多个窗口堆叠在一起时，在旁边浮出清晰排序的窗口清单，点击即可沿系统原生动画直达目标窗口。" = "Keeps macOS’s native Mission Control and Space-swiping smoothness intact. When an app (like VS Code or Chrome) stacks multiple windows, a cleanly sorted window list appears alongside it—click any item to zoom right in using native macOS animation.";
+"完整保留 macOS 原生调度中心与触控板手势流畅度；当同一应用（如 VS Code、Chrome）打开多个窗口堆叠在一起时，在旁浮出清晰排序的窗口清单，与原生蓝框实时联动高亮，点击沿原生动画直达目标窗口。" = "Preserves 100% of macOS’s native Mission Control and trackpad smoothness. When an app (such as VS Code or Chrome) stacks multiple windows, a cleanly sorted list appears alongside it, syncing live with the native highlight frame—click any row to zoom right in with native animation.";
 "触发与排序" = "Trigger & Sorting";
 "触发方式" = "Trigger mode";
 "悬停多窗口堆叠时展开" = "Show when hovering a multi-window stack";
@@ -321,7 +66,7 @@
 "按最近使用" = "Most Recently Used";
 "按屏幕位置" = "Screen Position";
 "应用至少有 %lld 个窗口时显示" = "Show when an app has at least %lld windows";
-"界面与位置" = "Appearance & Placement";
+"界面与位置" = "Interface & Placement";
 "悬停行尾显示关闭按钮" = "Show close button on row hover";
 "偏好停靠位置" = "Preferred side";
 "自动" = "Auto";
@@ -333,3 +78,73 @@
 "点击跳转 · 悬停可关闭" = "Click to switch · Hover to close";
 "点击直接跳转到该窗口" = "Click to jump straight to window";
 "滚轮查看更多" = "Scroll for more";
+
+/* MARK: Settings — Floating Orb */
+"启用桌面悬浮球" = "Enable Floating Orb";
+"在桌面上显示可自由拖动的圆形半透明悬浮球，直接展示当前屏幕打开的应用图标，点击即可切换到对应窗口。" = "Show a draggable translucent circular orb that displays icons of apps open on the current display. Click any icon to switch to its window.";
+"多显示器与交互" = "Displays & Interaction";
+"多显示器模式" = "Multi-display mode";
+"单个可跨屏拖动" = "Single orb (draggable across displays)";
+"每块屏幕一个" = "One per display";
+"多窗口应用悬停展开窗口列表" = "Expand window list for multi-window apps";
+"开启后，悬停在有多个窗口的应用图标上会列出各窗口标题以直达指定窗口；关闭后，点击图标直接切换到当前屏幕最近使用的窗口。" = "When on, hovering an app with multiple windows lists its window titles so you can jump directly to one. When off, clicking the app icon switches to its most recently used window on this display.";
+"外观与位置" = "Appearance & Position";
+"闲置不透明度 %lld%%" = "Idle opacity %lld%%";
+"每页最多显示 %lld 个应用" = "Max %lld apps per page";
+"如果悬浮球被拖到角落或拔掉外接显示器后位置不合适，可以恢复默认位置。" = "Reset if the orb was dragged into a corner or became hard to reach after disconnecting a display.";
+"重置悬浮球位置" = "Reset Orb Position";
+
+/* MARK: Settings — Appearance & Titles */
+"应用主题" = "App Theme";
+"浮层主题" = "Panel Theme";
+"跟随系统" = "System";
+"跟随应用" = "Match App";
+"浅色" = "Light";
+"深色" = "Dark";
+"应用主题作用于设置窗口与引导窗口；浮层主题作用于调度中心排序清单与桌面悬浮球。" = "App theme applies to the settings and onboarding windows; panel theme applies to the Mission Control sorted list and floating orb.";
+"标题清洗" = "Title Cleanup";
+"去掉标题末尾的应用名" = "Remove app name at end of title";
+"弱化同一应用窗口标题的相同部分" = "Dim the shared parts of titles within an app";
+"突出显示项目名与主标题" = "Highlight project name and primary title";
+"将多段标题拆分出主次层级；对 VS Code / Cursor 等编辑器自动把项目名置前高亮、文件名弱化显示，方便在排序清单和悬浮球窗口列表中一眼区分。" = "Splits multi-part titles into primary and secondary levels. For VS Code, Cursor, and similar editors, highlights the project name first and dims the file name so windows are easy to tell apart in the sorted list and floating orb.";
+"动画" = "Motion";
+"减少动态效果" = "Reduce Motion";
+"开" = "On";
+"关" = "Off";
+
+/* MARK: Settings — Filters */
+"显示已收起的窗口" = "Show minimized windows";
+"显示已隐藏应用的窗口" = "Show windows of hidden apps";
+"包含菜单栏工具类应用的窗口" = "Include windows of menu bar apps";
+"上述开关控制悬浮球与后台窗口目录包含的窗口范围。" = "These toggles control which windows appear in the floating orb and window catalog.";
+"排除的应用" = "Excluded Apps";
+"被排除的应用不会出现在调度中心排序清单和桌面悬浮球中。" = "Excluded apps won’t appear in the Mission Control sorted list or the floating orb.";
+
+/* MARK: Settings — General */
+"登录时启动" = "Launch at Login";
+"语言" = "Language";
+"重新启动后生效。" = "Takes effect after relaunching.";
+"重新启动 WindowDeck" = "Relaunch WindowDeck";
+
+/* MARK: Settings — Permissions & Diagnostics */
+"权限" = "Permissions";
+"辅助功能" = "Accessibility";
+"必需：监听原生调度中心、读取窗口与执行跳转关闭" = "Required: observe native Mission Control, read windows, and switch or close them";
+"系统能力" = "System Capabilities";
+"降级：%@" = "Fallback: %@";
+"原生调度中心状态" = "Native Mission Control Status";
+"按应用程序成组窗口" = "Group windows by application";
+"已开启" = "On";
+"未开启" = "Off";
+"配置" = "Configuration";
+"导出配置…" = "Export Settings…";
+"导入配置…" = "Import Settings…";
+"导出诊断信息…" = "Export Diagnostics…";
+"恢复默认设置" = "Restore Defaults";
+"已导出到 %@" = "Exported to %@";
+"导出失败：%@" = "Export failed: %@";
+"已导入" = "Imported";
+"导入失败：%@" = "Import failed: %@";
+"辅助功能=%@ 按应用成组=%@" = "accessibility=%@ groupByApp=%@";
+"已授权" = "Granted";
+"去授权" = "Grant";

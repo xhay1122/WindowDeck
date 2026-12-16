@@ -6,7 +6,7 @@ import Foundation
 import WindowDeckCore
 
 enum AppTrackerEvent: Sendable {
-    /// 应用的完整窗口列表（当前 Space + 已解析到的其他 Space 窗口）。
+    /// 应用的窗口列表（当前 Space + 此前保留的其他 Space 活跃窗口）。
     case windows(pid: pid_t, windows: [WindowInfo])
     /// 应用内聚焦窗口变化。
     case focused(pid: pid_t, windowID: CGWindowID)
@@ -19,8 +19,6 @@ enum AppTrackerEvent: Sendable {
 enum WindowAction: Sendable {
     case focus(precise: Bool)
     case close
-    case toggleMinimize
-    case green(GreenAction)
 
     var isClose: Bool {
         if case .close = self { return true }
@@ -41,10 +39,9 @@ final class AppTracker: @unchecked Sendable {
     private var retainedSelf: Unmanaged<AppTracker>?
 
     private var windowElements: [CGWindowID: AXUIElement] = [:]
-    private var remoteElements: [CGWindowID: AXUIElement] = [:]
+    private var cachedOtherSpaceElements: [CGWindowID: AXUIElement] = [:]
     private var observedWindows: Set<CGWindowID> = []
     private var registeredAppNotifications: Set<String> = []
-    private var unresolvableRemote: Set<CGWindowID> = []
     private var refreshScheduled = false
     private var hasSucceededOnce = false
     private var isUnresponsive = false
@@ -52,7 +49,6 @@ final class AppTracker: @unchecked Sendable {
 
     static let messagingTimeout: Float = 0.25
     static let minimumWindowSize = CGSize(width: 100, height: 50)
-    static let remoteElementScanLimit: UInt64 = 2000
 
     init(pid: pid_t, onEvent: @escaping @Sendable (AppTrackerEvent) -> Void) {
         self.pid = pid
@@ -80,7 +76,7 @@ final class AppTracker: @unchecked Sendable {
         observer = nil
         observerSource = nil
         windowElements.removeAll()
-        remoteElements.removeAll()
+        cachedOtherSpaceElements.removeAll()
         observedWindows.removeAll()
         registeredAppNotifications.removeAll()
         if let retained = retainedSelf {
@@ -122,7 +118,7 @@ final class AppTracker: @unchecked Sendable {
             guard !self.stopped else { return }
             for id in ids {
                 self.windowElements[id] = nil
-                self.remoteElements[id] = nil
+                self.cachedOtherSpaceElements[id] = nil
             }
             self.observedWindows.subtract(ids)
         }
@@ -252,23 +248,23 @@ final class AppTracker: @unchecked Sendable {
             observe(window: element, id: id)
         }
         // 切桌面后原本在当前桌面的窗口会暂时离开 kAXWindowsAttribute；
-        // 先转存到 remoteElements 并通过 readWindow 校验存活：已关闭窗口立即淘汰，留在其他桌面的窗口免去重新暴力扫描远程 AX 令牌。
-        for (id, element) in windowElements where current[id] == nil && remoteElements[id] == nil {
-            remoteElements[id] = element
+        // 保留已解析的 AX 引用以便切回时即时响应，并借 readWindow 淘汰已关闭窗口。
+        for (id, element) in windowElements where current[id] == nil && cachedOtherSpaceElements[id] == nil {
+            cachedOtherSpaceElements[id] = element
         }
-        for (id, element) in remoteElements {
+        for (id, element) in cachedOtherSpaceElements {
             if current[id] != nil {
-                remoteElements[id] = nil
+                cachedOtherSpaceElements[id] = nil
                 continue
             }
             if let info = readWindow(element, id: id, onCurrentSpace: false) {
                 infos.append(info)
                 observe(window: element, id: id)
             } else {
-                remoteElements[id] = nil
+                cachedOtherSpaceElements[id] = nil
             }
         }
-        observedWindows.formIntersection(Set(current.keys).union(remoteElements.keys))
+        observedWindows.formIntersection(Set(current.keys).union(cachedOtherSpaceElements.keys))
         windowElements = current
         onEvent(.windows(pid: pid, windows: infos))
         return true
@@ -289,9 +285,6 @@ final class AppTracker: @unchecked Sendable {
 
         var capabilities: WindowCapabilities = [.focus]
         if hasClose { capabilities.insert(.close) }
-        if AX.isSettable(element, kAXMinimizedAttribute) { capabilities.insert(.minimize) }
-        if AX.isSettable(element, AX.fullScreenAttribute) { capabilities.insert(.fullscreen) }
-        if AX.buttonEnabled(element, kAXZoomButtonAttribute) { capabilities.insert(.zoom) }
 
         return WindowInfo(
             id: id,
@@ -303,41 +296,6 @@ final class AppTracker: @unchecked Sendable {
             isOnCurrentSpace: onCurrentSpace,
             capabilities: capabilities
         )
-    }
-
-    // MARK: 其他 Space
-
-    /// 用远程令牌遍历元素 ID，为其他 Space 上的窗口找到 AX 元素。返回未能解析的窗口 ID。
-    func resolveRemoteWindows(_ candidates: Set<CGWindowID>, budget: TimeInterval, completion: @escaping @Sendable (Set<CGWindowID>) -> Void) {
-        queue.async {
-            let unresolved = candidates.subtracting(self.windowElements.keys).subtracting(self.remoteElements.keys)
-            // 完整扫描过仍找不到的窗口不再重复扫描。
-            var missing = unresolved.subtracting(self.unresolvableRemote)
-            guard !self.stopped, !missing.isEmpty, AXPrivate.createWithRemoteTokenFn != nil else {
-                completion(unresolved)
-                return
-            }
-            let deadline = Date().addingTimeInterval(budget)
-            var elementID: UInt64 = 0
-            while !missing.isEmpty, elementID < Self.remoteElementScanLimit, Date() < deadline {
-                defer { elementID += 1 }
-                guard let element = AXPrivate.element(pid: self.pid, elementID: elementID) else { continue }
-                AX.setTimeout(element, seconds: 0.05)
-                guard AX.string(element, kAXRoleAttribute) == kAXWindowRole,
-                      let id = AXPrivate.windowID(of: element),
-                      missing.contains(id) else { continue }
-                AX.setTimeout(element, seconds: Self.messagingTimeout)
-                self.remoteElements[id] = element
-                missing.remove(id)
-            }
-            if elementID >= Self.remoteElementScanLimit {
-                self.unresolvableRemote.formUnion(missing)
-            }
-            if self.remoteElements.keys.contains(where: unresolved.contains) {
-                self.refreshNow()
-            }
-            completion(unresolved.subtracting(self.remoteElements.keys))
-        }
     }
 
     // MARK: 操作
@@ -353,7 +311,7 @@ final class AppTracker: @unchecked Sendable {
                 completion(false)
                 return
             }
-            guard let element = self.windowElements[windowID] ?? self.remoteElements[windowID] else {
+            guard let element = self.windowElements[windowID] ?? self.cachedOtherSpaceElements[windowID] else {
                 completion(false)
                 return
             }
@@ -367,11 +325,6 @@ final class AppTracker: @unchecked Sendable {
                 } else {
                     ok = false
                 }
-            case .toggleMinimize:
-                let minimized = AX.bool(element, kAXMinimizedAttribute) ?? false
-                ok = AX.set(element, kAXMinimizedAttribute, AX.cfBool(!minimized)) == .success
-            case let .green(mode):
-                ok = self.green(element, mode: mode)
             }
             if !ok, !Self.isProcessAlive(self.pid) {
                 self.markTerminated()
@@ -386,7 +339,7 @@ final class AppTracker: @unchecked Sendable {
     /// 窗口上是否挂着表单（例如关闭时的"是否保存"）。
     func hasSheet(windowID: CGWindowID, completion: @escaping @Sendable (Bool) -> Void) {
         queue.async {
-            guard let element = self.windowElements[windowID] ?? self.remoteElements[windowID] else {
+            guard let element = self.windowElements[windowID] ?? self.cachedOtherSpaceElements[windowID] else {
                 completion(false)
                 return
             }
@@ -416,16 +369,6 @@ final class AppTracker: @unchecked Sendable {
             }
         }
         return activated || raised
-    }
-
-    private func green(_ element: AXUIElement, mode: GreenAction) -> Bool {
-        if mode == .fullscreen, AX.isSettable(element, AX.fullScreenAttribute) {
-            let isFull = AX.bool(element, AX.fullScreenAttribute) ?? false
-            return AX.set(element, AX.fullScreenAttribute, AX.cfBool(!isFull)) == .success
-        }
-        // 不支持全屏时回退为缩放。
-        guard let zoom = AX.element(element, kAXZoomButtonAttribute) else { return false }
-        return AX.perform(zoom, kAXPressAction) == .success
     }
 }
 

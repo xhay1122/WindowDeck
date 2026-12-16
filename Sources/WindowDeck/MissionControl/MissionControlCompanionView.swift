@@ -5,7 +5,7 @@ import WindowDeckCore
 /// 原生调度中心伴随清单窗口：浮于 `ExposeShieldWindow`（layer 19）与菜单栏（layer 24）之上，不抢焦点，
 /// 保持原生 `Esc` / 方向键 / 三指下滑 / 切桌面等系统交互完全不受干扰。
 final class MissionControlCompanionPanel: NSPanel {
-    init(contentRect: CGRect, theme: OverlayTheme) {
+    init(contentRect: CGRect, theme: PanelTheme) {
         super.init(
             contentRect: contentRect,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -693,15 +693,15 @@ final class MissionControlCompanionView: NSView {
     }
 
     private func updateColors() {
-        layer?.borderColor = resolvedCGColor(OverlayColors.wheelPopoverBorder)
-        tintLayer.backgroundColor = resolvedCGColor(OverlayColors.panel(alpha: 0.24))
-        headerTitle.textColor = OverlayColors.text(alpha: 0.94)
-        headerCountPill.layer?.backgroundColor = resolvedCGColor(OverlayColors.cardPill)
-        headerCountLabel.textColor = OverlayColors.text(alpha: 0.72)
-        topSeparator.layer?.backgroundColor = resolvedCGColor(OverlayColors.wheelSeparator)
-        footerSeparator.layer?.backgroundColor = resolvedCGColor(OverlayColors.wheelSeparator)
-        footerHintLabel.textColor = OverlayColors.text(alpha: 0.48)
-        footerScrollLabel.textColor = OverlayColors.text(alpha: 0.56)
+        layer?.borderColor = resolvedCGColor(SurfaceColors.wheelPopoverBorder)
+        tintLayer.backgroundColor = resolvedCGColor(SurfaceColors.panel(alpha: 0.24))
+        headerTitle.textColor = SurfaceColors.text(alpha: 0.94)
+        headerCountPill.layer?.backgroundColor = resolvedCGColor(SurfaceColors.cardPill)
+        headerCountLabel.textColor = SurfaceColors.text(alpha: 0.72)
+        topSeparator.layer?.backgroundColor = resolvedCGColor(SurfaceColors.wheelSeparator)
+        footerSeparator.layer?.backgroundColor = resolvedCGColor(SurfaceColors.wheelSeparator)
+        footerHintLabel.textColor = SurfaceColors.text(alpha: 0.48)
+        footerScrollLabel.textColor = SurfaceColors.text(alpha: 0.56)
         sortPill.updateColors()
         appChips.forEach { $0.updateColors() }
         rows.forEach { $0.updateColors() }
@@ -804,10 +804,10 @@ private final class SortPillView: NSView {
     }
 
     func updateColors() {
-        let fill: NSColor = isPressed ? OverlayColors.wheelSlotPressedFill : (isHovered ? OverlayColors.rowSelected : OverlayColors.cardPill)
+        let fill: NSColor = isPressed ? SurfaceColors.wheelSlotPressedFill : (isHovered ? SurfaceColors.rowSelected : SurfaceColors.cardPill)
         layer?.backgroundColor = resolvedCGColor(fill)
-        layer?.borderColor = resolvedCGColor((isHovered || isPressed) ? OverlayColors.hoverBorder : OverlayColors.idleBorder)
-        let fg = OverlayColors.text(alpha: (isHovered || isPressed) ? 0.98 : 0.78)
+        layer?.borderColor = resolvedCGColor((isHovered || isPressed) ? SurfaceColors.hoverBorder : SurfaceColors.idleBorder)
+        let fg = SurfaceColors.text(alpha: (isHovered || isPressed) ? 0.98 : 0.78)
         iconView.contentTintColor = fg
         label.textColor = fg
     }
@@ -877,11 +877,11 @@ private final class AppChipView: NSView {
         if isSelected {
             layer?.backgroundColor = resolvedCGColor(NSColor.controlAccentColor.withAlphaComponent(0.24))
             layer?.borderColor = resolvedCGColor(NSColor.controlAccentColor.withAlphaComponent(0.68))
-            label.textColor = OverlayColors.text(alpha: 0.96)
+            label.textColor = SurfaceColors.text(alpha: 0.96)
         } else {
-            layer?.backgroundColor = resolvedCGColor(isHovered ? OverlayColors.rowHovered : OverlayColors.cardPill)
-            layer?.borderColor = resolvedCGColor(OverlayColors.idleBorder)
-            label.textColor = OverlayColors.text(alpha: isHovered ? 0.92 : 0.70)
+            layer?.backgroundColor = resolvedCGColor(isHovered ? SurfaceColors.rowHovered : SurfaceColors.cardPill)
+            layer?.borderColor = resolvedCGColor(SurfaceColors.idleBorder)
+            label.textColor = SurfaceColors.text(alpha: isHovered ? 0.92 : 0.70)
         }
     }
 }
@@ -1088,11 +1088,11 @@ private final class CompanionRowView: NSView {
         let accentHighlight = isLinkedHighlight && !isHovered && !isPressed
         let bg: NSColor
         if isPressed {
-            bg = OverlayColors.wheelSlotPressedFill
+            bg = SurfaceColors.wheelSlotPressedFill
         } else if isHovered {
-            bg = OverlayColors.rowSelected
+            bg = SurfaceColors.rowSelected
         } else if accentHighlight {
-            bg = OverlayColors.dynamic(
+            bg = SurfaceColors.dynamic(
                 dark: NSColor.controlAccentColor.withAlphaComponent(0.24),
                 light: NSColor.controlAccentColor.withAlphaComponent(0.16)
             )
@@ -1109,22 +1109,22 @@ private final class CompanionRowView: NSView {
             indexPill.layer?.backgroundColor = resolvedCGColor(NSColor.controlAccentColor.withAlphaComponent(0.92))
             indexLabel.textColor = .white
         } else {
-            indexPill.layer?.backgroundColor = resolvedCGColor(OverlayColors.cardPill)
-            indexLabel.textColor = OverlayColors.text(alpha: isHovered ? 0.85 : 0.56)
+            indexPill.layer?.backgroundColor = resolvedCGColor(SurfaceColors.cardPill)
+            indexLabel.textColor = SurfaceColors.text(alpha: isHovered ? 0.85 : 0.56)
         }
 
         primaryLabel.attributedStringValue = buildPrimaryAttributedTitle(emphasize: isHovered || accentHighlight)
-        secondaryLabel.textColor = OverlayColors.text(alpha: (isHovered || accentHighlight) ? 0.72 : 0.52)
+        secondaryLabel.textColor = SurfaceColors.text(alpha: (isHovered || accentHighlight) ? 0.72 : 0.52)
 
         if isClosePressed {
-            closeBackdrop.layer?.backgroundColor = resolvedCGColor(OverlayColors.wheelRowClosePressedFill)
+            closeBackdrop.layer?.backgroundColor = resolvedCGColor(SurfaceColors.wheelRowClosePressedFill)
             closeGlyph.contentTintColor = .white
         } else if isCloseHovered {
-            closeBackdrop.layer?.backgroundColor = resolvedCGColor(OverlayColors.wheelRowCloseHoverFill)
+            closeBackdrop.layer?.backgroundColor = resolvedCGColor(SurfaceColors.wheelRowCloseHoverFill)
             closeGlyph.contentTintColor = .white
         } else {
-            closeBackdrop.layer?.backgroundColor = resolvedCGColor(OverlayColors.wheelRowCloseFill)
-            closeGlyph.contentTintColor = OverlayColors.text(alpha: 0.72)
+            closeBackdrop.layer?.backgroundColor = resolvedCGColor(SurfaceColors.wheelRowCloseFill)
+            closeGlyph.contentTintColor = SurfaceColors.text(alpha: 0.72)
         }
     }
 
@@ -1132,8 +1132,8 @@ private final class CompanionRowView: NSView {
         let ft = item.formattedTitle
         let coreFont = NSFont.systemFont(ofSize: twoLineLayout ? 13.5 : 13.0, weight: .semibold)
         let affixFont = NSFont.systemFont(ofSize: 12.0, weight: .regular)
-        let coreColor = OverlayColors.text(alpha: emphasize ? 1.0 : 0.94)
-        let affixColor = OverlayColors.text(alpha: 0.50)
+        let coreColor = SurfaceColors.text(alpha: emphasize ? 1.0 : 0.94)
+        let affixColor = SurfaceColors.text(alpha: 0.50)
 
         let result = NSMutableAttributedString()
         if !ft.prefix.isEmpty {

@@ -3,7 +3,7 @@
 #   CONFIG=debug|release（默认 release）
 #   SIGN_IDENTITY：codesign 签名身份，默认 "WindowDeck Signing"（钥匙串中的自签名代码签名证书，
 #     公钥证书备份在 certs/，私钥只在钥匙串中）。传 "-" 使用 ad-hoc 签名。
-#     ad-hoc 签名每次构建后签名都会变，系统会把它当成新应用，辅助功能 / 屏幕录制权限需要重新授权。
+#     ad-hoc 签名每次构建后签名都会变，系统会把它当成新应用，辅助功能权限需要重新授权。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CONFIG="${CONFIG:-release}"

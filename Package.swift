@@ -20,10 +20,7 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("ApplicationServices"),
-                .linkedFramework("Carbon"),
-                .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("ServiceManagement"),
-                .linkedLibrary("sqlite3"),
             ]
         ),
     ]

@@ -178,7 +178,7 @@ final class MissionControlEventInterceptor: @unchecked Sendable {
         }
 
         guard let tap else {
-            Log.overlay.warning("mission control companion event tap creation failed; falling back to AppKit events")
+            Log.missionControl.warning("mission control companion event tap creation failed; falling back to AppKit events")
             return
         }
 
@@ -186,7 +186,7 @@ final class MissionControlEventInterceptor: @unchecked Sendable {
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         eventTap = tap
         runLoopSource = source
-        Log.overlay.info("mission control companion event tap installed (location=\(self.usingHIDTap ? "hid" : "session", privacy: .public))")
+        Log.missionControl.info("mission control companion event tap installed (location=\(self.usingHIDTap ? "hid" : "session", privacy: .public))")
     }
 
     @MainActor

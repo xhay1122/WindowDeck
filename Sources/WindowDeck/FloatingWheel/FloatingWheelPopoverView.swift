@@ -369,12 +369,12 @@ final class FloatingWheelPopoverView: NSView {
     }
 
     private func updateColors() {
-        layer?.borderColor = resolvedCGColor(OverlayColors.wheelPopoverBorder)
-        tintLayer.backgroundColor = resolvedCGColor(OverlayColors.wheelTint)
-        headerLabel.textColor = OverlayColors.text(alpha: 0.94)
-        headerCountPill.layer?.backgroundColor = resolvedCGColor(OverlayColors.cardPill)
-        headerCountLabel.textColor = OverlayColors.text(alpha: 0.72)
-        separator.layer?.backgroundColor = resolvedCGColor(OverlayColors.wheelSeparator)
+        layer?.borderColor = resolvedCGColor(SurfaceColors.wheelPopoverBorder)
+        tintLayer.backgroundColor = resolvedCGColor(SurfaceColors.wheelTint)
+        headerLabel.textColor = SurfaceColors.text(alpha: 0.94)
+        headerCountPill.layer?.backgroundColor = resolvedCGColor(SurfaceColors.cardPill)
+        headerCountLabel.textColor = SurfaceColors.text(alpha: 0.72)
+        separator.layer?.backgroundColor = resolvedCGColor(SurfaceColors.wheelSeparator)
     }
 }
 
@@ -610,31 +610,31 @@ private final class WindowRowView: NSView {
         if !formattedTitle.prefix.isEmpty {
             result.append(NSAttributedString(string: formattedTitle.prefix, attributes: [
                 .font: NSFont.systemFont(ofSize: 12.5, weight: .regular),
-                .foregroundColor: OverlayColors.text(alpha: mutedAlpha),
+                .foregroundColor: SurfaceColors.text(alpha: mutedAlpha),
                 .paragraphStyle: paragraph,
             ]))
         }
         result.append(NSAttributedString(string: formattedTitle.core, attributes: [
             .font: NSFont.systemFont(ofSize: 12.5, weight: coreWeight),
-            .foregroundColor: OverlayColors.text(alpha: baseAlpha),
+            .foregroundColor: SurfaceColors.text(alpha: baseAlpha),
             .paragraphStyle: paragraph,
         ]))
         if !formattedTitle.suffix.isEmpty {
             result.append(NSAttributedString(string: formattedTitle.suffix, attributes: [
                 .font: NSFont.systemFont(ofSize: 12.5, weight: .regular),
-                .foregroundColor: OverlayColors.text(alpha: mutedAlpha),
+                .foregroundColor: SurfaceColors.text(alpha: mutedAlpha),
                 .paragraphStyle: paragraph,
             ]))
         }
         if !formattedTitle.secondary.isEmpty {
             result.append(NSAttributedString(string: " — ", attributes: [
                 .font: NSFont.systemFont(ofSize: 12.5, weight: .regular),
-                .foregroundColor: OverlayColors.text(alpha: sepAlpha),
+                .foregroundColor: SurfaceColors.text(alpha: sepAlpha),
                 .paragraphStyle: paragraph,
             ]))
             result.append(NSAttributedString(string: formattedTitle.secondary, attributes: [
                 .font: NSFont.systemFont(ofSize: 12.5, weight: .regular),
-                .foregroundColor: OverlayColors.text(alpha: mutedAlpha),
+                .foregroundColor: SurfaceColors.text(alpha: mutedAlpha),
                 .paragraphStyle: paragraph,
             ]))
         }
@@ -646,9 +646,9 @@ private final class WindowRowView: NSView {
         if isClosing {
             bg = .clear
         } else if isPressed {
-            bg = OverlayColors.wheelSlotPressedFill
+            bg = SurfaceColors.wheelSlotPressedFill
         } else if isHovered {
-            bg = OverlayColors.rowSelected
+            bg = SurfaceColors.rowSelected
         } else {
             bg = .clear
         }
@@ -684,12 +684,12 @@ private final class WindowRowView: NSView {
         }
 
         titleLabel.attributedStringValue = buildTitleAttributedString()
-        chevronView.contentTintColor = OverlayColors.text(alpha: 0.78)
+        chevronView.contentTintColor = SurfaceColors.text(alpha: 0.78)
         closeButton.refreshAppearance()
 
         let dotColor: NSColor
         if windowInfo.isMinimized {
-            dotColor = OverlayColors.text(alpha: 0.32)
+            dotColor = SurfaceColors.text(alpha: 0.32)
         } else if isPrimaryActive {
             dotColor = NSColor.controlAccentColor
         } else {
@@ -700,8 +700,8 @@ private final class WindowRowView: NSView {
         dotView.layer?.shadowColor = resolvedDot
         dotView.layer?.shadowOpacity = isPrimaryActive ? 0.75 : 0
 
-        badgeLabel.textColor = OverlayColors.text(alpha: 0.72)
-        badgePill.layer?.backgroundColor = resolvedCGColor(OverlayColors.cardPill)
+        badgeLabel.textColor = SurfaceColors.text(alpha: 0.72)
+        badgePill.layer?.backgroundColor = resolvedCGColor(SurfaceColors.cardPill)
     }
 }
 
@@ -812,14 +812,14 @@ private final class WindowRowCloseButton: NSView {
         let fill: NSColor
         let iconTint: NSColor
         if isPressed {
-            fill = OverlayColors.wheelRowClosePressedFill
+            fill = SurfaceColors.wheelRowClosePressedFill
             iconTint = NSColor.white
         } else if isHovered {
-            fill = OverlayColors.wheelRowCloseHoverFill
+            fill = SurfaceColors.wheelRowCloseHoverFill
             iconTint = NSColor.white.withAlphaComponent(0.96)
         } else {
-            fill = OverlayColors.wheelRowCloseFill
-            iconTint = OverlayColors.text(alpha: 0.68)
+            fill = SurfaceColors.wheelRowCloseFill
+            iconTint = SurfaceColors.text(alpha: 0.68)
         }
 
         let targetFill = resolvedCGColor(fill)
@@ -933,7 +933,7 @@ final class FloatingWheelBadgeView: NSView {
             string: currentAppName,
             attributes: [
                 .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
-                .foregroundColor: OverlayColors.text(alpha: 0.96),
+                .foregroundColor: SurfaceColors.text(alpha: 0.96),
                 .paragraphStyle: paragraph,
             ]
         )
@@ -943,7 +943,7 @@ final class FloatingWheelBadgeView: NSView {
                 string: " · ",
                 attributes: [
                     .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
-                    .foregroundColor: OverlayColors.text(alpha: 0.42),
+                    .foregroundColor: SurfaceColors.text(alpha: 0.42),
                     .paragraphStyle: paragraph,
                 ]
             ))
@@ -951,7 +951,7 @@ final class FloatingWheelBadgeView: NSView {
                 string: detail,
                 attributes: [
                     .font: NSFont.systemFont(ofSize: 11.5, weight: .regular),
-                    .foregroundColor: OverlayColors.text(alpha: 0.74),
+                    .foregroundColor: SurfaceColors.text(alpha: 0.74),
                     .paragraphStyle: paragraph,
                 ]
             ))
@@ -980,7 +980,7 @@ final class FloatingWheelBadgeView: NSView {
     }
 
     private func updateColors() {
-        layer?.borderColor = resolvedCGColor(OverlayColors.wheelPopoverBorder)
-        tintLayer.backgroundColor = resolvedCGColor(OverlayColors.wheelTint)
+        layer?.borderColor = resolvedCGColor(SurfaceColors.wheelPopoverBorder)
+        tintLayer.backgroundColor = resolvedCGColor(SurfaceColors.wheelTint)
     }
 }

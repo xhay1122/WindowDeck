@@ -67,11 +67,6 @@ enum AX {
         return CGRect(origin: origin, size: size)
     }
 
-    static func isSettable(_ element: AXUIElement, _ attribute: String) -> Bool {
-        var settable: DarwinBoolean = false
-        return AXUIElementIsAttributeSettable(element, attribute as CFString, &settable) == .success && settable.boolValue
-    }
-
     @discardableResult
     static func set(_ element: AXUIElement, _ attribute: String, _ value: CFTypeRef) -> AXError {
         AXUIElementSetAttributeValue(element, attribute as CFString, value)

@@ -700,7 +700,7 @@ final class FloatingWheelView: NSView {
 
     private func updateColors(animated: Bool) {
         let isDark = effectiveAppearance.isDark
-        let borderColor = resolvedCGColor(isVisuallyActive ? OverlayColors.wheelOuterBorderActive : OverlayColors.wheelOuterBorder)
+        let borderColor = resolvedCGColor(isVisuallyActive ? SurfaceColors.wheelOuterBorderActive : SurfaceColors.wheelOuterBorder)
         if animated, let layer = wheelContainer.layer {
             animateLayerProperty(layer, keyPath: "borderColor", from: layer.presentation()?.borderColor ?? layer.borderColor as Any, to: borderColor, duration: 0.16, timing: Self.smoothCurve, key: "borderColor")
         } else {
@@ -710,8 +710,8 @@ final class FloatingWheelView: NSView {
         applyShadowState(lifted: isDragging, isDark: isDark, animated: animated)
 
         glassOverlay.updateColors()
-        emptyGlyph.contentTintColor = OverlayColors.text(alpha: isVisuallyActive ? 0.88 : 0.68)
-        centerAnchor.layer?.backgroundColor = resolvedCGColor(OverlayColors.text(alpha: isVisuallyActive ? 0.28 : 0.16))
+        emptyGlyph.contentTintColor = SurfaceColors.text(alpha: isVisuallyActive ? 0.88 : 0.68)
+        centerAnchor.layer?.backgroundColor = resolvedCGColor(SurfaceColors.text(alpha: isVisuallyActive ? 0.28 : 0.16))
         pagePill.updateColors()
     }
 
@@ -962,13 +962,13 @@ private final class WheelGlassOverlayView: NSView {
     func updateColors() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        tintLayer.backgroundColor = resolvedCGColor(OverlayColors.wheelTint)
+        tintLayer.backgroundColor = resolvedCGColor(SurfaceColors.wheelTint)
         glossLayer.colors = [
-            resolvedCGColor(OverlayColors.wheelSpecularTop),
-            resolvedCGColor(OverlayColors.wheelSpecularMid),
-            resolvedCGColor(OverlayColors.wheelSpecularBottom),
+            resolvedCGColor(SurfaceColors.wheelSpecularTop),
+            resolvedCGColor(SurfaceColors.wheelSpecularMid),
+            resolvedCGColor(SurfaceColors.wheelSpecularBottom),
         ]
-        innerRimLayer.borderColor = resolvedCGColor(OverlayColors.wheelInnerRim)
+        innerRimLayer.borderColor = resolvedCGColor(SurfaceColors.wheelInnerRim)
         CATransaction.commit()
     }
 
@@ -1109,10 +1109,10 @@ private final class PagePillView: NSView {
 
     func updateColors() {
         let isDark = effectiveAppearance.isDark
-        layer?.backgroundColor = resolvedCGColor(isHovered ? OverlayColors.wheelPagePillHoverFill : OverlayColors.wheelPagePillFill)
-        layer?.borderColor = resolvedCGColor(OverlayColors.wheelOuterBorderActive)
+        layer?.backgroundColor = resolvedCGColor(isHovered ? SurfaceColors.wheelPagePillHoverFill : SurfaceColors.wheelPagePillFill)
+        layer?.borderColor = resolvedCGColor(SurfaceColors.wheelOuterBorderActive)
         layer?.shadowOpacity = isDark ? 0.38 : 0.16
-        label.textColor = OverlayColors.text(alpha: isHovered ? 0.98 : 0.88)
+        label.textColor = SurfaceColors.text(alpha: isHovered ? 0.98 : 0.88)
     }
 }
 
@@ -1373,13 +1373,13 @@ private final class WheelSlotView: NSView {
         // 默认无圆圈背景与边框，仅 hover / press 时柔和显现圆形高亮。
         let bgColor: NSColor
         if isPressed {
-            bgColor = OverlayColors.wheelSlotPressedFill
+            bgColor = SurfaceColors.wheelSlotPressedFill
         } else if isHovered {
-            bgColor = OverlayColors.wheelSlotHoverFill
+            bgColor = SurfaceColors.wheelSlotHoverFill
         } else {
             bgColor = .clear
         }
-        let borderColor: NSColor = (isHovered || isPressed) ? OverlayColors.wheelSlotHoverBorder : .clear
+        let borderColor: NSColor = (isHovered || isPressed) ? SurfaceColors.wheelSlotHoverBorder : .clear
 
         let targetBG = resolvedCGColor(bgColor)
         let targetBorder = resolvedCGColor(borderColor)
@@ -1411,7 +1411,7 @@ private final class WheelSlotView: NSView {
 
         let accent = resolvedCGColor(NSColor.controlAccentColor)
         frontDot.layer?.backgroundColor = accent
-        frontDot.layer?.borderColor = resolvedCGColor(OverlayColors.wheelBadgeCutoutBorder)
+        frontDot.layer?.borderColor = resolvedCGColor(SurfaceColors.wheelBadgeCutoutBorder)
         frontDot.layer?.shadowColor = accent
         frontDot.layer?.shadowOpacity = effectiveAppearance.isDark ? 0.85 : 0.45
 
@@ -1530,7 +1530,7 @@ private final class CountBadgePill: NSView {
 
     func updateColors() {
         layer?.backgroundColor = resolvedCGColor(NSColor.controlAccentColor.withAlphaComponent(0.95))
-        layer?.borderColor = resolvedCGColor(OverlayColors.wheelBadgeCutoutBorder)
+        layer?.borderColor = resolvedCGColor(SurfaceColors.wheelBadgeCutoutBorder)
         label.textColor = .white
     }
 

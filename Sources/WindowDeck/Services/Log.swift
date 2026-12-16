@@ -7,10 +7,8 @@ enum Log {
 
     static let app = Logger(subsystem: subsystem, category: "app")
     static let catalog = Logger(subsystem: subsystem, category: "catalog")
-    static let capture = Logger(subsystem: subsystem, category: "capture")
-    static let gesture = Logger(subsystem: subsystem, category: "gesture")
-    static let overlay = Logger(subsystem: subsystem, category: "overlay")
-    static let hotkey = Logger(subsystem: subsystem, category: "hotkey")
+    static let missionControl = Logger(subsystem: subsystem, category: "missionControl")
+    static let floatingWheel = Logger(subsystem: subsystem, category: "floatingWheel")
 
     /// 导出本进程的日志（诊断用）。
     static func exportCurrentProcessLogs(since: Date = Date().addingTimeInterval(-3600)) -> String {

@@ -32,7 +32,6 @@ final class MissionControlCompanionController {
     private var localMouseMoveMonitor: Any?
 
     private var isStarted = false
-    private var isOverlayVisible = false
     private var isSystemInactive = false
     private var lifecycleObservers: [NSObjectProtocol] = []
     private var distributedObservers: [NSObjectProtocol] = []
@@ -97,17 +96,11 @@ final class MissionControlCompanionController {
     }
 
     func settingsDidChange() {
-        panel?.appearance = settings.appearance.overlayTheme.appearance
+        panel?.appearance = settings.appearance.panelTheme.appearance
         syncPausedState()
-        if latestSnapshot.isOpen && companionSettings.enabled && !isOverlayVisible && !isSystemInactive {
+        if latestSnapshot.isOpen && companionSettings.enabled && !isSystemInactive {
             rebuildGroupsAndEvaluate(crossfade: true, preserveScroll: true)
         }
-    }
-
-    func noteOverlayVisible(_ visible: Bool) {
-        guard isOverlayVisible != visible else { return }
-        isOverlayVisible = visible
-        syncPausedState()
     }
 
     func screensDidChange() {
@@ -117,7 +110,7 @@ final class MissionControlCompanionController {
     }
 
     private func syncPausedState() {
-        let shouldPause = !isStarted || !companionSettings.enabled || isOverlayVisible || isSystemInactive
+        let shouldPause = !isStarted || !companionSettings.enabled || isSystemInactive
         monitor.setPaused(shouldPause)
         if shouldPause {
             latestSnapshot = .closed
@@ -177,7 +170,7 @@ final class MissionControlCompanionController {
         latestSnapshot = snapshot
         latestVisualState = snapshot.visualState
 
-        guard snapshot.isOpen, companionSettings.enabled, !isOverlayVisible, !isSystemInactive else {
+        guard snapshot.isOpen, companionSettings.enabled, !isSystemInactive else {
             if wasOpen || isPanelVisible {
                 groupsByDisplayID.removeAll()
                 allWindowFramesByDisplayID.removeAll()
@@ -540,7 +533,7 @@ final class MissionControlCompanionController {
         view.onSelectGroup = { [weak self] groupID in
             self?.selectSidebarGroup(groupID)
         }
-        let p = MissionControlCompanionPanel(contentRect: view.frame, theme: settings.appearance.overlayTheme)
+        let p = MissionControlCompanionPanel(contentRect: view.frame, theme: settings.appearance.panelTheme)
         p.contentView = view
         panel = p
         panelView = view
@@ -556,7 +549,7 @@ final class MissionControlCompanionController {
         anchorTopIfSameGroup: Bool = false
     ) {
         let (panel, view) = ensurePanel()
-        panel.appearance = settings.appearance.overlayTheme.appearance
+        panel.appearance = settings.appearance.panelTheme.appearance
 
         let wasVisible = isPanelVisible && panel.isVisible && panel.alphaValue > 0.05
         let sameGroup = activeGroup?.id == group.id
@@ -759,13 +752,13 @@ final class MissionControlCompanionController {
         let preciseFocus = settings.preciseFocus
 
         monitor.pressWindow(windowID: windowID) { [weak self] pressed in
-            Log.overlay.info("mission control companion select wid=\(windowID) axPress=\(pressed)")
+            Log.missionControl.info("mission control companion select wid=\(windowID) axPress=\(pressed)")
             DispatchQueue.main.asyncAfter(deadline: .now() + (pressed ? 0.28 : 0.02)) {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     // 若 AXPress 已经驱动原生调度中心顺利退出，无需额外干预。
                     if pressed && !self.latestSnapshot.isOpen { return }
-                    Log.overlay.info("mission control AXPress fallback triggered for wid=\(windowID) pressed=\(pressed)")
+                    Log.missionControl.info("mission control AXPress fallback triggered for wid=\(windowID) pressed=\(pressed)")
                     if self.latestSnapshot.isOpen {
                         self.monitor.dismissMissionControl()
                     }

@@ -1,6 +1,5 @@
 import AppKit
 import ApplicationServices
-import CoreGraphics
 import Foundation
 
 @MainActor
@@ -15,26 +14,13 @@ enum PermissionService {
         _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
     }
 
-    static var isScreenRecordingGranted: Bool {
-        CGPreflightScreenCaptureAccess()
-    }
-
-    /// 触发系统的屏幕录制授权提示；授权后通常需要重启应用才生效。
-    @discardableResult
-    static func requestScreenRecording() -> Bool {
-        CGRequestScreenCaptureAccess()
-    }
-
     static func openAccessibilitySettings() {
         open("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
     }
 
-    static func openScreenRecordingSettings() {
-        open("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
-    }
-
-    static func openTrackpadSettings() {
-        open("x-apple.systempreferences:com.apple.Trackpad-Settings.extension")
+    /// 打开系统设置 → 桌面与程序坞（含调度中心「按应用程序成组窗口」开关）。
+    static func openMissionControlSettings() {
+        open("x-apple.systempreferences:com.apple.Desktop-Settings.extension")
     }
 
     private static func open(_ string: String) {
@@ -42,7 +28,6 @@ enum PermissionService {
         NSWorkspace.shared.open(url)
     }
 
-    /// 重启自身（屏幕录制授权后需要）。
     static func relaunch() {
         let path = Bundle.main.bundlePath
         let task = Process()

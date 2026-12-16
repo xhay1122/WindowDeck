@@ -53,7 +53,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
     private struct StructuralConfig: Equatable {
         let enabled: Bool
         let multiDisplay: FloatingWheelMultiDisplayMode
-        let theme: OverlayTheme
+        let theme: PanelTheme
     }
 
     private let catalog: WindowCatalog
@@ -88,8 +88,6 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
     private var circularIconCache: [String: NSImage] = [:]
     private var lastAppliedStructuralConfig: StructuralConfig?
     private var spaceSettleWorkItem: DispatchWorkItem?
-    private var isHorizontalSwipeActive = false
-    private var deferredRefreshAfterSwipe = false
 
     private static let smoothCurve = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
 
@@ -123,7 +121,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         let currentConfig = StructuralConfig(
             enabled: wheelSettings.enabled,
             multiDisplay: wheelSettings.multiDisplay,
-            theme: settings.appearance.overlayTheme
+            theme: settings.appearance.panelTheme
         )
         if lastAppliedStructuralConfig != currentConfig {
             syncConfiguration(forceRebuild: true)
@@ -137,28 +135,8 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         refreshAllOrbs(animated: true)
     }
 
-    func noteHorizontalSwipe(active: Bool) {
-        isHorizontalSwipeActive = active
-        guard wheelSettings.enabled else { return }
-        if active {
-            spaceSettleWorkItem?.cancel()
-            spaceSettleWorkItem = nil
-            if isPopoverVisible { hidePopover(animated: false) }
-            if isBadgeVisible { hideBadge(animated: false) }
-        } else if deferredRefreshAfterSwipe {
-            deferredRefreshAfterSwipe = false
-            scheduleSpaceSettledRefresh(delay: 0.14)
-        }
-    }
-
     func catalogDidChange(reason: WindowCatalog.ChangeReason = .regular) {
         guard wheelSettings.enabled else { return }
-        if isHorizontalSwipeActive {
-            deferredRefreshAfterSwipe = true
-            spaceSettleWorkItem?.cancel()
-            spaceSettleWorkItem = nil
-            return
-        }
         if reason == .spaceSwitch {
             scheduleSpaceSettledRefresh(delay: 0.14)
             return
@@ -176,23 +154,11 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
             MainActor.assumeIsolated {
                 guard let self, self.wheelSettings.enabled else { return }
                 self.spaceSettleWorkItem = nil
-                guard !self.isHorizontalSwipeActive else {
-                    self.deferredRefreshAfterSwipe = true
-                    return
-                }
                 self.refreshAllOrbs(animated: true)
             }
         }
         spaceSettleWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-    }
-
-    func syncAfterOverlayDismiss() {
-        guard wheelSettings.enabled else { return }
-        spaceSettleWorkItem?.cancel()
-        spaceSettleWorkItem = nil
-        deferredRefreshAfterSwipe = false
-        refreshAllOrbs(animated: false)
     }
 
     func screensDidChange() {
@@ -215,7 +181,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         lastAppliedStructuralConfig = StructuralConfig(
             enabled: wheelSettings.enabled,
             multiDisplay: wheelSettings.multiDisplay,
-            theme: settings.appearance.overlayTheme
+            theme: settings.appearance.panelTheme
         )
 
         guard wheelSettings.enabled else {
@@ -241,7 +207,6 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         badgeHideWorkItem = nil
         spaceSettleWorkItem?.cancel()
         spaceSettleWorkItem = nil
-        deferredRefreshAfterSwipe = false
 
         hidePopover(animated: false)
         hideBadge(animated: false)
@@ -280,7 +245,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
     private func createOrb(on screen: NSScreen, position: FloatingWheelPosition) {
         let initialPage = FloatingWheelGeometry.layout(items: [], page: 0, maxItems: wheelSettings.maxItems)
         let frame = FloatingWheelGeometry.wheelFrame(for: position, panelSize: initialPage.panelSize, in: screen.visibleFrame)
-        let panel = FloatingWheelPanel(contentRect: frame, level: .floating, theme: settings.appearance.overlayTheme)
+        let panel = FloatingWheelPanel(contentRect: frame, level: .floating, theme: settings.appearance.panelTheme)
         let view = FloatingWheelView(frame: CGRect(origin: .zero, size: frame.size))
         view.delegate = self
         panel.contentView = view
@@ -299,7 +264,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
     }
 
     private func refreshAllOrbs(animated: Bool) {
-        let snapshot = catalog.snapshot(includeSpaces: false)
+        let snapshot = catalog.snapshot()
         let assignments = screenWindowAssignments(snapshot: snapshot)
         for orb in orbs {
             applySnapshot(snapshot, assignments: assignments, to: orb, animated: animated, pageTransitionDirection: 0)
@@ -307,7 +272,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
     }
 
     private func refreshOrb(_ orb: OrbInstance, animated: Bool, pageTransitionDirection: Int = 0) {
-        let snapshot = catalog.snapshot(includeSpaces: false)
+        let snapshot = catalog.snapshot()
         let assignments = screenWindowAssignments(snapshot: snapshot)
         applySnapshot(snapshot, assignments: assignments, to: orb, animated: animated, pageTransitionDirection: pageTransitionDirection)
     }
@@ -526,7 +491,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
 
         guard let fullCG = ctx.makeImage() else { return image }
         // 裁除 macOS 应用图标外围透明留白及底部阴影，并微放大填充圆形裁剪框，消除边缘灰边。
-        let trimmed = ThumbnailLayout.trimTransparentEdges(fullCG, alphaThreshold: 72)
+        let trimmed = Self.trimTransparentEdges(fullCG, alphaThreshold: 72)
 
         let size = NSSize(width: 48, height: 48)
         return NSImage(size: size, flipped: false) { drawRect in
@@ -548,6 +513,58 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         }
     }
 
+    private static func trimTransparentEdges(_ image: CGImage, alphaThreshold: UInt8) -> CGImage {
+        let width = image.width
+        let height = image.height
+        guard width >= 32, height >= 32,
+              image.bitsPerComponent == 8,
+              image.bitsPerPixel == 32,
+              let data = image.dataProvider?.data,
+              let base = CFDataGetBytePtr(data) else {
+            return image
+        }
+        let alphaOffset: Int
+        switch image.alphaInfo {
+        case .premultipliedFirst, .first:
+            let little = (image.bitmapInfo.rawValue & CGBitmapInfo.byteOrderMask.rawValue) == CGBitmapInfo.byteOrder32Little.rawValue
+            alphaOffset = little ? 3 : 0
+        case .premultipliedLast, .last:
+            let little = (image.bitmapInfo.rawValue & CGBitmapInfo.byteOrderMask.rawValue) == CGBitmapInfo.byteOrder32Little.rawValue
+            alphaOffset = little ? 0 : 3
+        default:
+            return image
+        }
+        let bytesPerRow = image.bytesPerRow
+        guard bytesPerRow >= width * 4, CFDataGetLength(data) >= bytesPerRow * height else { return image }
+
+        func rowHasOpaque(_ y: Int) -> Bool {
+            let row = base.advanced(by: y * bytesPerRow)
+            for x in 0..<width where row[x * 4 + alphaOffset] > alphaThreshold { return true }
+            return false
+        }
+        func colHasOpaque(_ x: Int, minY: Int, maxY: Int) -> Bool {
+            let offset = x * 4 + alphaOffset
+            for y in minY...maxY where base[y * bytesPerRow + offset] > alphaThreshold { return true }
+            return false
+        }
+
+        var top = 0
+        while top < height && !rowHasOpaque(top) { top += 1 }
+        guard top < height else { return image }
+        var bottom = height - 1
+        while bottom > top && !rowHasOpaque(bottom) { bottom -= 1 }
+        var left = 0
+        while left < width && !colHasOpaque(left, minY: top, maxY: bottom) { left += 1 }
+        guard left < width else { return image }
+        var right = width - 1
+        while right > left && !colHasOpaque(right, minY: top, maxY: bottom) { right -= 1 }
+
+        let trimmedW = right - left + 1
+        let trimmedH = bottom - top + 1
+        guard (width - trimmedW >= 4 || height - trimmedH >= 4), trimmedW >= 16, trimmedH >= 16 else { return image }
+        return image.cropping(to: CGRect(x: left, y: top, width: trimmedW, height: trimmedH)) ?? image
+    }
+
     // MARK: 多窗口子菜单（平滑入场 / 变形切换 / 指针安全通道）
 
     private func showPopover(for slot: FloatingWheelSlot, on orb: OrbInstance, cursorScreenPoint: CGPoint) {
@@ -561,7 +578,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
 
         if popoverPanel == nil {
             let level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
-            let panel = FloatingWheelPanel(contentRect: .zero, level: level, theme: settings.appearance.overlayTheme, hasShadow: true)
+            let panel = FloatingWheelPanel(contentRect: .zero, level: level, theme: settings.appearance.panelTheme, hasShadow: true)
             let view = FloatingWheelPopoverView(frame: .zero)
             view.onSelectWindow = { [weak self] window in
                 self?.focusAndDismissAuxiliary(window: window)
@@ -587,7 +604,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         }
 
         guard let popoverPanel, let popoverView else { return }
-        popoverPanel.appearance = settings.appearance.overlayTheme.appearance
+        popoverPanel.appearance = settings.appearance.panelTheme.appearance
 
         let wasVisible = isPopoverVisible && popoverPanel.isVisible && popoverPanel.alphaValue > 0.05
         let isDifferentApp = popoverPID != slot.item.app.pid
@@ -780,7 +797,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
 
         if badgePanel == nil {
             let level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
-            let panel = FloatingWheelPanel(contentRect: .zero, level: level, theme: settings.appearance.overlayTheme, hasShadow: true)
+            let panel = FloatingWheelPanel(contentRect: .zero, level: level, theme: settings.appearance.panelTheme, hasShadow: true)
             panel.ignoresMouseEvents = true
             let view = FloatingWheelBadgeView(frame: .zero)
             panel.contentView = view
@@ -789,7 +806,7 @@ final class FloatingWheelController: FloatingWheelViewDelegate {
         }
 
         guard let badgePanel, let badgeView else { return }
-        badgePanel.appearance = settings.appearance.overlayTheme.appearance
+        badgePanel.appearance = settings.appearance.panelTheme.appearance
 
         let wasVisible = isBadgeVisible && badgePanel.isVisible && badgePanel.alphaValue > 0.05
         let (appName, detail) = badgeParts(for: slot.item)

@@ -2,18 +2,18 @@ import AppKit
 import SwiftUI
 import WindowDeckCore
 
-/// 首次启动引导：辅助功能（必需）→ 屏幕录制（可跳过）→ 手势冲突说明。
+/// 首次启动引导：辅助功能（必需）→ 建议开启系统「按应用程序成组窗口」。
 @MainActor
 final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private let onFinish: () -> Void
 
     init(app: AppDelegate, onFinish: @escaping () -> Void) {
         self.onFinish = onFinish
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 620), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 430), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = String(localized: "欢迎使用 WindowDeck")
         window.isReleasedWhenClosed = false
         super.init(window: window)
-        let view = OnboardingView(app: app, store: app.settingsStore) { [weak self] in
+        let view = OnboardingView(app: app) { [weak self] in
             self?.close()
         }
         window.contentViewController = NSHostingController(rootView: view)
@@ -36,26 +36,24 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
 private struct OnboardingView: View {
     let app: AppDelegate
-    @Bindable var store: SettingsStore
     let done: () -> Void
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             let accessibility = PermissionService.isAccessibilityTrusted
-            let screen = PermissionService.isScreenRecordingGranted
-            let conflict = GestureConflictStatus.detect(fingers: store.settings.gesture.fingers)
+            let grouped = MissionControlCompanionController.isNativeGroupByAppEnabled
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 12) {
-                    Image(systemName: "rectangle.stack.fill").font(.system(size: 36)).foregroundStyle(.tint)
-                    VStack(alignment: .leading) {
+                    Image(systemName: "list.bullet.rectangle.portrait.fill").font(.system(size: 36)).foregroundStyle(.tint)
+                    VStack(alignment: .leading, spacing: 4) {
                         Text("WindowDeck").font(.title.bold())
-                        Text("三指上滑：按应用把窗口叠成牌堆；三指下滑：列出当前应用的窗口。")
+                        Text("macOS 原生调度中心增强：多窗口堆叠时在旁浮出清晰排序清单，与系统蓝框实时联动，点击沿原生动画直达。")
                             .foregroundStyle(.secondary)
                     }
                 }
                 Divider()
                 step(1, title: "辅助功能权限（必需）", done: accessibility) {
-                    Text("用于读取窗口列表、聚焦 / 关闭 / 收起窗口。在系统设置中打开 WindowDeck 的开关，授权后这里会自动变为已完成。")
+                    Text("用于读取原生调度中心与窗口标题、联动高亮以及聚焦 / 关闭窗口。在系统设置中打开 WindowDeck 开关后，此处会自动变为已完成。")
                     if !accessibility {
                         Button("打开授权") {
                             PermissionService.requestAccessibility()
@@ -63,30 +61,14 @@ private struct OnboardingView: View {
                         }
                     }
                 }
-                step(2, title: "屏幕录制权限（显示缩略图）", done: screen || !store.settings.showThumbnails) {
-                    Text("用于截取窗口缩略图。授权后需要重新启动 WindowDeck；系统可能会定期再次确认。不授权也可以使用\"仅标题\"模式。")
-                    if !screen, store.settings.showThumbnails {
-                        HStack {
-                            Button("打开授权") {
-                                PermissionService.requestScreenRecording()
-                                PermissionService.openScreenRecordingSettings()
-                            }
-                            Button("已授权，重新启动") { PermissionService.relaunch() }
-                            Button("跳过，使用仅标题模式") { store.settings.showThumbnails = false }
-                        }
-                    }
-                }
-                step(3, title: "关闭系统的调度中心手势", done: !app.capabilities.gesture || !(conflict.hasConflict || conflict.dragConflict)) {
-                    if app.capabilities.gesture {
-                        Text(conflict.summary)
-                        if conflict.hasConflict || conflict.dragConflict {
-                            Text("在\"触控板 → 更多手势\"中把\"调度中心\"和\"App Exposé\"关闭（或改为四指）。之后仍可用 ⌃↑ / ⌃↓ 打开系统自带的调度中心。")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Button("打开触控板设置") { PermissionService.openTrackpadSettings() }
-                        }
+                step(2, title: "开启系统「按应用程序成组窗口」（推荐）", done: grouped) {
+                    if grouped {
+                        Text("已开启系统「按应用程序成组窗口」，无需修改任何触控板手势，直接使用三指上滑即可体验增强排序清单。")
                     } else {
-                        Text("当前系统上无法读取触控板数据，可以在设置中配置快捷键来打开 WindowDeck。")
+                        Text("在 系统设置 → 桌面与程序坞 → 调度中心 中打开「按应用程序成组窗口」，让同应用多窗口自动成摞，配合 WindowDeck 排序清单效果最佳。无需关闭系统手势。")
+                        Button("打开系统设置") {
+                            PermissionService.openMissionControlSettings()
+                        }
                     }
                 }
                 Spacer()
@@ -99,7 +81,7 @@ private struct OnboardingView: View {
                 }
             }
             .padding(24)
-            .frame(width: 600, height: 620)
+            .frame(width: 560, height: 430)
         }
     }
 

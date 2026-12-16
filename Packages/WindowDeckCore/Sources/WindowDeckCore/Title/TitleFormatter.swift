@@ -1,5 +1,24 @@
 import Foundation
 
+public struct TitleCleanup: Codable, Sendable, Equatable {
+    /// 去掉 " — AppName" 一类后缀。
+    public var stripAppSuffix: Bool = true
+    /// 同一应用窗口标题的公共前后缀弱化显示。
+    public var foldCommonAffix: Bool = true
+    /// 按分隔符拆出主标题与次要信息（例如把 VS Code 等编辑器的项目名突出显示，文件名弱化）。
+    public var highlightPrimarySegment: Bool = true
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = TitleCleanup()
+        stripAppSuffix = c.value(.stripAppSuffix, default: d.stripAppSuffix)
+        foldCommonAffix = c.value(.foldCommonAffix, default: d.foldCommonAffix)
+        highlightPrimarySegment = c.value(.highlightPrimarySegment, default: d.highlightPrimarySegment)
+    }
+}
+
 /// 格式化后的标题：`prefix` / `suffix` 是同一应用窗口间的公共部分（弱化显示），
 /// `core` 是区分度最高的主标题，`secondary` 是次要分段（如编辑器当前文件名、远程主机或状态后缀）。
 public struct FormattedTitle: Equatable, Sendable {
@@ -440,22 +459,5 @@ public enum TitleFormatter {
             length -= 1
         }
         return length >= minimumAffixLength ? length : 0
-    }
-
-    /// 按字符数截断，`keep` 为保留的字符数（不含省略号）。
-    public static func truncate(_ text: String, keeping keep: Int, mode: Truncation) -> String {
-        let chars = Array(text)
-        guard chars.count > keep else { return text }
-        guard keep > 0 else { return "…" }
-        switch mode {
-        case .tail:
-            return String(chars[0..<keep]) + "…"
-        case .head:
-            return "…" + String(chars[(chars.count - keep)...])
-        case .middle:
-            let head = (keep + 1) / 2
-            let tail = keep - head
-            return String(chars[0..<head]) + "…" + String(chars[(chars.count - tail)...])
-        }
     }
 }
